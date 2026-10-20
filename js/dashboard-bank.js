@@ -360,13 +360,14 @@ async function onBankImportFileChosen() {
         (result.skipped ? ` ${result.skipped} unparseable row(s) ignored.` : '') +
         (accountMismatch ? `<br><strong style="color:var(--error-color);">⚠ The file's account number doesn't match this account — double-check before confirming!</strong>` : '');
 
-    document.getElementById('bankImportPreviewBody').innerHTML = bankImportTransactions.map(t => `
+    document.getElementById('bankImportPreviewBody').innerHTML = bankImportTransactions.map((t, i) => `
         <tr class="${t.duplicate ? 'tx-excluded' : ''}">
             <td>${escapeHtml(t.date)}</td>
             <td>${escapeHtml(t.description)}</td>
             <td>${escapeHtml(t.reference || '')}</td>
             <td class="amount-cell" style="color:${t.amount >= 0 ? 'var(--success-color)' : 'inherit'};">${formatCurrency(t.amount)}</td>
             <td class="amount-cell">${t.balance_after === null ? '—' : formatCurrency(t.balance_after)}</td>
+            <td>${t.duplicate ? '—' : `<select class="tx-cat-select" onchange="bankImportTransactions[${i}].category = this.value">${importCategoryOpts(t.category)}</select>`}</td>
             <td>${t.duplicate ? '<span style="color:var(--text-secondary);">duplicate</span>' : '<strong style="color:var(--success-color);">new</strong>'}</td>
         </tr>
     `).join('');
@@ -978,6 +979,68 @@ async function changeBankTxCategory(select, id) {
     const txn = bankAllTransactions.find(t => t.id === id);
     if (txn) txn.category = newCategory;
     applyBankFilters();
+    if (txn) offerBankCategoryRule(txn.description, newCategory);
+}
+
+// ── Bank category rules ───────────────────────────────────────────────
+// Exact description → category. Only ever applied as a suggestion in the
+// import preview (where it can be changed before confirming) or, when the
+// user says so here, to still-Uncategorized rows with the same description.
+
+async function offerBankCategoryRule(description, category) {
+    if (category === 'Uncategorized') return;
+    const rules = await fetch('/api/bank-category-rules').then(r => r.json());
+    const existing = rules.find(r => r.description === description);
+    if (existing && existing.category === category) return;
+
+    const others = bankAllTransactions.filter(t => t.description === description && t.category === 'Uncategorized').length;
+    const msg = (existing
+        ? `"${description}" is currently remembered as ${existing.category}. Change the rule to ${category}?`
+        : `Remember "${description}" → ${category} for future imports?`)
+        + (others ? `\n\nThis will also set the ${others} other Uncategorized "${description}" transaction(s) to ${category}.` : '');
+    if (!confirm(msg)) return;
+
+    const resp = await fetch('/api/bank-category-rules', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description, category, fill_existing: true }),
+    });
+    if (!resp.ok) { alert('Failed to save rule'); return; }
+    reloadBankTransactions();
+}
+
+let bankRules = [];
+
+async function loadBankRulesPanel() {
+    renderBankRulesList(await fetch('/api/bank-category-rules').then(r => r.json()));
+}
+
+function renderBankRulesList(rules) {
+    bankRules = rules;
+    const list = document.getElementById('bankRulesList');
+    if (!rules.length) {
+        list.innerHTML = '<span style="color:var(--text-secondary);font-size:0.9em;">No bank rules yet.</span>';
+        return;
+    }
+    list.innerHTML = rules.map((r, i) => `
+        <span class="cat-pill">
+            <span dir="auto">${escapeHtml(r.description)}</span> → ${escapeHtml(r.category)}
+            <span class="cat-pill-count">${r.match_count} txn</span>
+            <button class="cat-pill-del" title="Delete rule (existing transactions keep their category)" onclick="deleteBankCategoryRule(${i})">✕</button>
+        </span>
+    `).join('');
+}
+
+async function deleteBankCategoryRule(index) {
+    const description = bankRules[index].description;
+    const resp = await fetch('/api/bank-category-rules', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description }),
+    });
+    const result = await resp.json();
+    if (!resp.ok) { alert(result.error || 'Failed to delete rule'); return; }
+    renderBankRulesList(result.rules);
 }
 
 async function toggleBankExclude(id) {

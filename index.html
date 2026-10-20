@@ -1051,7 +1051,7 @@
             </div>
             <h1>💳 Personal Expense Dashboard</h1>
             <p>Track and analyze your spending patterns</p>
-            <span class="version-badge">v1.37.0</span>
+            <span class="version-badge">v1.38.0</span>
 
             <!-- Tab Navigation -->
             <nav class="tab-nav">
@@ -1308,6 +1308,19 @@
                             <tr><td colspan="5" class="no-data">Loading...</td></tr>
                         </tbody>
                     </table>
+                </div>
+            </div>
+
+            <!-- Bank Category Rules panel -->
+            <div class="chart-container" style="margin-top:20px;">
+                <div style="margin-bottom:16px;">
+                    <h3 style="margin-bottom:4px;">🏦 Bank Category Rules</h3>
+                    <p style="color:var(--text-secondary);font-size:0.9em;margin:0;">
+                        Exact bank descriptions and the category the import preview suggests for them. Created when you change a category in the Bank Transactions table and choose to remember it.
+                    </p>
+                </div>
+                <div id="bankRulesList" style="display:flex;flex-wrap:wrap;gap:8px;">
+                    <span style="color:var(--text-secondary);font-size:0.9em;">Loading…</span>
                 </div>
             </div>
         </div>
@@ -1647,7 +1660,7 @@
                     <div style="height:260px;min-height:120px;overflow-y:auto;margin-bottom:12px;resize:vertical;border:1px solid var(--border-color);border-radius:8px;">
                         <table class="transactions-table">
                             <thead><tr>
-                                <th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Balance</th><th>Status</th>
+                                <th>Date</th><th>Description</th><th>Reference</th><th>Amount</th><th>Balance</th><th>Category</th><th>Status</th>
                             </tr></thead>
                             <tbody id="bankImportPreviewBody"></tbody>
                         </table>

@@ -137,6 +137,18 @@ with a top-level net worth view. Decided so far:
   dropdown) — no login/auth, stays a single local tool operated by one person
 - **Frontend**: split `index.html`'s inline JS into per-dashboard files before/while adding
   the new dashboards, rather than growing one monolithic file further
+- [x] **Bank Accounts: category rules for bank imports (v1.38.0)** — every imported bank
+  transaction came in "Uncategorized": the bank import never had a categorization step at all
+  (the credit card import's `category_rules.json` lookup was never wired into it). New
+  `bank_category_rules` table (exact description → category; kept separate from the card's
+  substring keyword rules because bank descriptions are short generic payee labels like
+  `העברה דיגיטל`, where substring matching would misfire). Rules are only ever *suggestions*: the
+  import preview has a new Category column pre-filled from them, editable per row before
+  confirming. Rules are created from the Bank Transactions table — after changing a row's
+  category, a confirm asks whether to remember it, and if yes also fills the other rows with that
+  exact description that are *still Uncategorized* (rows already given a different category are
+  never overwritten). New "Bank Category Rules" panel in ⚙️ Manage lists rules with match counts
+  and deletes them; deleting a category also drops the rules pointing at it.
 - [x] **Net Worth: "Include" picker's big All pill now selects every pill instead of clearing
   them, and its column layout is centered (v1.37.0)** — two related complaints. First: clicking
   the full-width "All" pill above the item-picker columns cleared every individual pill's

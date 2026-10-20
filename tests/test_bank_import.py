@@ -221,3 +221,99 @@ def test_import_rejects_file_without_transactions(client):
         content_type="multipart/form-data",
     )
     assert resp.status_code == 400
+
+
+# ── Bank category rules ──────────────────────────────────────────────────────
+
+def _import(client, account_id):
+    preview = _upload(client, account_id).get_json()
+    client.post(f"/api/bank-accounts/{account_id}/import/confirm",
+                json={"transactions": preview["transactions"]})
+
+
+def test_preview_is_uncategorized_without_rules(client):
+    account_id = _make_account(client)
+    data = _upload(client, account_id).get_json()
+    assert all(t["category"] == "Uncategorized" for t in data["transactions"])
+
+
+def test_preview_suggests_category_from_rule(client):
+    client.put("/api/bank-category-rules", json={"description": "שכר ינואר", "category": "Salary"})
+    account_id = _make_account(client)
+    data = _upload(client, account_id).get_json()
+    by_desc = {t["description"]: t["category"] for t in data["transactions"]}
+    assert by_desc["שכר ינואר"] == "Salary"
+    assert by_desc["העברה עצמית"] == "Uncategorized"
+
+
+def test_rule_match_is_exact_not_substring(client):
+    client.put("/api/bank-category-rules", json={"description": "העברה", "category": "Transfers"})
+    account_id = _make_account(client)
+    data = _upload(client, account_id).get_json()
+    assert all(t["category"] == "Uncategorized" for t in data["transactions"])
+
+
+def test_confirm_stores_category_chosen_in_preview(client):
+    account_id = _make_account(client)
+    preview = _upload(client, account_id).get_json()
+    for t in preview["transactions"]:
+        t["category"] = "Groceries"
+    client.post(f"/api/bank-accounts/{account_id}/import/confirm",
+                json={"transactions": preview["transactions"]})
+    rows = client.get("/api/bank-transactions").get_json()
+    assert all(r["category"] == "Groceries" for r in rows)
+
+
+def test_save_rule_without_fill_leaves_existing_rows(client):
+    account_id = _make_account(client)
+    _import(client, account_id)
+    resp = client.put("/api/bank-category-rules", json={"description": "שכר ינואר", "category": "Salary"})
+    assert resp.get_json()["filled"] == 0
+    assert all(r["category"] == "Uncategorized" for r in client.get("/api/bank-transactions").get_json())
+
+
+def test_save_rule_with_fill_only_touches_uncategorized(client):
+    account_id = _make_account(client)
+    _import(client, account_id)
+    _make_account(client, name="Second", number="999")
+    second_id = next(a["id"] for a in client.get("/api/bank-accounts").get_json() if a["name"] == "Second")
+    _import(client, second_id)
+    rows = [r for r in client.get("/api/bank-transactions").get_json() if r["description"] == "שכר ינואר"]
+    assert len(rows) == 2
+    client.patch(f"/api/bank-transactions/{rows[0]['id']}", json={"category": "Gifts"})
+
+    resp = client.put("/api/bank-category-rules",
+                      json={"description": "שכר ינואר", "category": "Salary", "fill_existing": True})
+    assert resp.get_json()["filled"] == 1
+    cats = {r["id"]: r["category"] for r in client.get("/api/bank-transactions").get_json()}
+    assert cats[rows[0]["id"]] == "Gifts"   # user's own choice is kept
+    assert cats[rows[1]["id"]] == "Salary"
+
+
+def test_rule_upsert_and_listing_counts(client):
+    account_id = _make_account(client)
+    _import(client, account_id)
+    client.put("/api/bank-category-rules", json={"description": "שכר ינואר", "category": "Salary"})
+    rules = client.put("/api/bank-category-rules",
+                       json={"description": "שכר ינואר", "category": "Income"}).get_json()["rules"]
+    assert rules == [{"description": "שכר ינואר", "category": "Income", "match_count": 1}]
+
+
+def test_delete_rule(client):
+    client.put("/api/bank-category-rules", json={"description": 'משיכת מט"ח', "category": "Travel"})
+    resp = client.delete("/api/bank-category-rules", json={"description": 'משיכת מט"ח'})
+    assert resp.status_code == 200
+    assert resp.get_json()["rules"] == []
+
+
+def test_rule_requires_description_and_category(client):
+    assert client.put("/api/bank-category-rules", json={"description": "x"}).status_code == 400
+    assert client.put("/api/bank-category-rules", json={"category": "x"}).status_code == 400
+    assert client.delete("/api/bank-category-rules", json={}).status_code == 400
+
+
+def test_deleting_category_removes_its_bank_rules(client):
+    client.post("/api/categories", json={"name": "Temp Cat"})
+    client.put("/api/bank-category-rules", json={"description": "שכר ינואר", "category": "Temp Cat"})
+    client.delete("/api/categories/Temp Cat")
+    assert client.get("/api/bank-category-rules").get_json() == []

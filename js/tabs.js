@@ -14,7 +14,7 @@ function switchTab(name) {
     Object.entries(TAB_IDS).forEach(([key, id]) => {
         document.getElementById(id).classList.toggle('hidden', key !== name);
     });
-    if (name === 'merchants') { if (!merchantsLoaded) loadMerchants(); loadCategoriesPanel(); loadHouseholdMembersPanel(); }
+    if (name === 'merchants') { if (!merchantsLoaded) loadMerchants(); loadCategoriesPanel(); loadHouseholdMembersPanel(); loadBankRulesPanel(); }
     if (name === 'dashboard') { loadExpenseData(); loadBackupInfo(); }
     if (name === 'funds') { loadFundsPanel(); loadStocksPanel(); }
     if (name === 'bank') { loadBankAccountsPanel(); }

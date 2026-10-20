@@ -264,6 +264,7 @@ def remove_category(name):
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     db.update_merchant_category_by_category(name, 'Uncategorized')
+    db.delete_bank_category_rules_for_category(name)
     return jsonify({'categories': updated})
 
 
@@ -749,6 +750,9 @@ def bank_import_preview(account_id):
     duplicate_keys = {(d['date'], d.get('reference', ''), d['amount']) for d in duplicates}
     for t in transactions:
         t['duplicate'] = (t['date'], t.get('reference', ''), t['amount']) in duplicate_keys
+    # Suggestions only — the user sees and can change each one in the
+    # preview before anything is written
+    db.suggest_bank_categories(transactions)
 
     return jsonify({
         'transactions': transactions,
@@ -779,6 +783,36 @@ def bank_import_confirm(account_id):
         'skipped_duplicates': len(duplicates),
         'transactions': db.get_bank_transactions(account_id),
     }), 201
+
+
+# --- Bank Category Rules ---
+
+@app.route('/api/bank-category-rules')
+def get_bank_category_rules():
+    return jsonify(db.get_bank_category_rules())
+
+
+@app.route('/api/bank-category-rules', methods=['PUT'])
+def put_bank_category_rule():
+    data = request.get_json() or {}
+    description = (data.get('description') or '').strip()
+    category = data.get('category')
+    if not description or not category:
+        return jsonify({'error': 'description and category are required'}), 400
+    db.set_bank_category_rule(description, category)
+    filled = db.fill_uncategorized_bank_transactions(description, category) if data.get('fill_existing') else 0
+    return jsonify({'rules': db.get_bank_category_rules(), 'filled': filled})
+
+
+@app.route('/api/bank-category-rules', methods=['DELETE'])
+def delete_bank_category_rule():
+    # Description goes in the body, not the path — they're Hebrew with
+    # quotes and slashes (e.g. משיכת מט"ח)
+    description = ((request.get_json() or {}).get('description') or '').strip()
+    if not description:
+        return jsonify({'error': 'description is required'}), 400
+    db.delete_bank_category_rule(description)
+    return jsonify({'rules': db.get_bank_category_rules()})
 
 
 # --- Net Worth ---

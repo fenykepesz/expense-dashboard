@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS bank_transactions (
     notes         TEXT    NOT NULL DEFAULT ''
 );
 
+-- Exact-description → category rules for bank imports. Kept separate from
+-- the credit card's keyword rules (category_rules.json): bank descriptions
+-- are short, generic payee labels, so substring matching would misfire.
+CREATE TABLE IF NOT EXISTS bank_category_rules (
+    description TEXT PRIMARY KEY,
+    category    TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS stock_holdings (
     id                      INTEGER PRIMARY KEY AUTOINCREMENT,
     symbol                  TEXT    NOT NULL,
@@ -1761,6 +1769,60 @@ def set_bank_transaction_category(transaction_id, category, db_path=None):
             "UPDATE bank_transactions SET category = ? WHERE id = ?",
             (category, transaction_id),
         )
+
+
+def get_bank_category_rules(db_path=None):
+    """Return all bank rules as [{description, category, match_count}],
+    match_count being how many existing transactions share the description."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT r.description, r.category, "
+            "  (SELECT COUNT(*) FROM bank_transactions t WHERE t.description = r.description) AS match_count "
+            "FROM bank_category_rules r ORDER BY r.description"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def set_bank_category_rule(description, category, db_path=None):
+    with _connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO bank_category_rules (description, category) VALUES (?, ?) "
+            "ON CONFLICT(description) DO UPDATE SET category = excluded.category",
+            (description.strip(), category),
+        )
+
+
+def delete_bank_category_rule(description, db_path=None):
+    with _connect(db_path) as conn:
+        conn.execute("DELETE FROM bank_category_rules WHERE description = ?", (description,))
+
+
+def delete_bank_category_rules_for_category(category, db_path=None):
+    with _connect(db_path) as conn:
+        conn.execute("DELETE FROM bank_category_rules WHERE category = ?", (category,))
+
+
+def suggest_bank_categories(rows, db_path=None):
+    """Set each row's category from the rules (exact description match);
+    rows with no rule get 'Uncategorized'. Mutates and returns rows."""
+    with _connect(db_path) as conn:
+        rules = dict(conn.execute("SELECT description, category FROM bank_category_rules").fetchall())
+    for r in rows:
+        r["category"] = rules.get(r["description"].strip(), "Uncategorized")
+    return rows
+
+
+def fill_uncategorized_bank_transactions(description, category, db_path=None):
+    """Set category on still-Uncategorized transactions with this exact
+    description. Rows already given another category are left alone — a
+    generic description (e.g. a transfer) may legitimately differ per row."""
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE bank_transactions SET category = ? "
+            "WHERE description = ? AND category = 'Uncategorized'",
+            (category, description),
+        )
+    return cur.rowcount
 
 
 def set_bank_transaction_note(transaction_id, note, db_path=None):
