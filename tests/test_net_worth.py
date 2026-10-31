@@ -175,6 +175,24 @@ def test_bank_excluded_transactions_ignored(tmp_db):
     assert result["series"][0]["balances"] == [5000]
 
 
+def test_bank_excluded_imported_row_still_sets_balance(tmp_db):
+    """Excluding an imported transfer (e.g. money moved into a fund) hides
+    it from cash flow, but the bank's own balance_after is still the real
+    balance — Net Worth must follow it, or the money counts twice."""
+    account_id = _add_account(tmp_db)
+    db.insert_bank_transactions([
+        {"date": "2026-09-15", "description": "Transfer in", "amount": 7000,
+         "type": "income", "balance_after": 50000.0},
+        {"date": "2026-09-16", "description": "Buy fund", "amount": -40000.0,
+         "type": "expense", "balance_after": 10000.0},
+    ], account_id, tmp_db)
+    buy_id = next(t["id"] for t in db.get_bank_transactions(account_id, tmp_db)
+                  if t["description"] == "Buy fund")
+    db.set_bank_transaction_excluded(buy_id, True, tmp_db)
+    result = db.get_net_worth_series(tmp_db)
+    assert result["series"][0]["balances"] == [10000.0]
+
+
 def test_deleted_items_excluded_from_series(tmp_db):
     fund_id = _add_fund(tmp_db)
     account_id = _add_account(tmp_db)
@@ -272,3 +290,35 @@ def test_net_worth_route_with_data(client):
     data = resp.get_json()
     assert data["months"] == ["2026-01"]
     assert data["series"][0]["balances"] == [5000]
+
+
+def test_last_data_month_is_each_items_own_newest_month(tmp_db):
+    """The Net Worth cards compare an item selection's newest real month,
+    not the series' shared right edge — a fund last updated in February
+    must report February even when a bank account runs to April."""
+    fund_id = _add_fund(tmp_db)
+    db.add_fund_balance(fund_id, "2026-01-15", 1000, db_path=tmp_db)
+    db.add_fund_balance(fund_id, "2026-02-28", 1200, db_path=tmp_db)
+    account_id = db.add_bank_account("Checking", db_path=tmp_db)[0]["id"]
+    db.insert_bank_transactions(
+        [{"date": "2026-04-01", "description": "x", "amount": 500, "type": "income"}],
+        account_id, db_path=tmp_db, imported_at="2026-05-10T09:00:00",
+    )
+    result = db.get_net_worth_series(tmp_db)
+    by_kind = {s["kind"]: s for s in result["series"]}
+    assert result["months"][-1] == "2026-04"
+    assert by_kind["fund"]["last_data_month"] == "2026-02"
+    # Bank: the transaction's month, not the May import date
+    assert by_kind["bank"]["last_data_month"] == "2026-04"
+
+
+def test_data_months_lists_only_real_entries(tmp_db):
+    """Carried-forward months must not appear in data_months — the Net Worth
+    change card and update tracker rely on it to tell a fresh balance from
+    a repeated one."""
+    fund_id = _add_fund(tmp_db)
+    db.add_fund_balance(fund_id, "2026-01-15", 1000, db_path=tmp_db)
+    db.add_fund_balance(fund_id, "2026-03-15", 1200, db_path=tmp_db)
+    fund = db.get_net_worth_series(tmp_db)["series"][0]
+    assert fund["balances"] == [1000, 1000, 1200]
+    assert fund["data_months"] == ["2026-01", "2026-03"]

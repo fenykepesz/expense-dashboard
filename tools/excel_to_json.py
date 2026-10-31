@@ -15,6 +15,7 @@ import argparse
 import os
 import sys
 import re
+from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -161,6 +162,11 @@ class BankLeumiHTMLParser(HTMLParser):
             'charge_str': charge_str,
             'currency': currency,
             'section': self.current_section,
+            # Newer exports have 10 columns: ... type, details ("payment N
+            # of M" for installments), billing date. Older 6-column exports
+            # have neither, and fall back to whole-file dating below.
+            'details': cells[8].strip() if len(cells) > 8 else '',
+            'billing_str': cells[9].strip() if len(cells) > 9 else '',
         })
 
 
@@ -180,6 +186,43 @@ def extract_transactions_from_html(file_path):
     parser = BankLeumiHTMLParser()
     parser.feed(content)
     return parser.transactions
+
+
+# "עסקה בתשלומים תשלום - 4 מ - 4." — payment 4 of 4
+INSTALLMENT_PATTERN = re.compile(r'תשלום\s*-\s*(\d+)\s*מ\s*-\s*(\d+)')
+
+
+def parse_installment(details):
+    """Return "N/M" from an installment details cell, or '' if none."""
+    match = INSTALLMENT_PATTERN.search(details)
+    return f"{match.group(1)}/{match.group(2)}" if match else ''
+
+
+def assign_billing_dates(raw_transactions):
+    """Date each row by its bill, the same rule as pdf_to_json.
+
+    A bill's own transactions mostly fall in one month (its "dominant"
+    month — a bill charged 02/10 covers September's spending). An
+    installment row prints the ORIGINAL purchase date on every monthly
+    bill, and a row at the cycle boundary can carry the previous month's
+    date; both are moved to the 1st of the bill's dominant month, so
+    totals land in the month they're billed for. Every other row keeps
+    its own date. Bills are told apart by the billing-date column; files
+    without it are treated as one bill. Sets tx['billing_date'] (ISO) on
+    rows that move.
+    """
+    bills = {}
+    for tx in raw_transactions:
+        bills.setdefault(tx.get('billing_str', ''), []).append(tx)
+    for rows in bills.values():
+        months = [d[:7] for d in (parse_date(tx['date_str']) for tx in rows) if d]
+        if not months:
+            continue
+        dominant_ym = Counter(months).most_common(1)[0][0]
+        for tx in rows:
+            iso = parse_date(tx['date_str'])
+            if parse_installment(tx.get('details', '')) or (iso and iso[:7] != dominant_ym):
+                tx['billing_date'] = f"{dominant_ym}-01"
 
 
 def parse_amount(raw_value):
@@ -232,6 +275,7 @@ def convert_excel_to_json(excel_path, output_path=None, rules_path=None,
     # Extract raw transactions from HTML
     raw_transactions = extract_transactions_from_html(excel_path)
     print(f"[OK] Parsed {len(raw_transactions)} raw transaction rows")
+    assign_billing_dates(raw_transactions)
 
     # Convert to dashboard format
     expenses = []
@@ -240,8 +284,10 @@ def convert_excel_to_json(excel_path, output_path=None, rules_path=None,
     skipped_foreign = 0
 
     for tx in raw_transactions:
-        # Parse date
-        iso_date = parse_date(tx['date_str'])
+        # Parse date — the purchase date is kept as transaction_date; the
+        # bill's date (if assign_billing_dates moved it) drives everything else
+        raw_iso_date = parse_date(tx['date_str'])
+        iso_date = tx.get('billing_date') or raw_iso_date
         if iso_date is None:
             print(f"Warning: Skipping transaction with unparseable date: {tx['date_str']} ({tx['merchant']})")
             skipped_count += 1
@@ -287,6 +333,8 @@ def convert_excel_to_json(excel_path, output_path=None, rules_path=None,
             "month": get_month_name(iso_date),
             "year": get_year(iso_date),
             "card": card,
+            "installment": parse_installment(tx['details']),
+            "transaction_date": raw_iso_date,
         }
         expenses.append(expense)
 

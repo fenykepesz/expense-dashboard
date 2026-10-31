@@ -83,10 +83,11 @@ function onImportCatChange(select, idx) {
 function renderImportPreviewBody() {
     const visible = importedTransactions;
     document.getElementById('importPreviewBody').innerHTML = visible.map((t, i) => `
-        <tr class="${t.category === 'Uncategorized' ? 'import-uncategorized' : ''}">
+        <tr class="${t.duplicate ? 'tx-excluded' : t.category === 'Uncategorized' ? 'import-uncategorized' : ''}"
+            ${t.duplicate ? 'title="Already in the database — will be skipped"' : ''}>
             <td>${escapeHtml(t.date)}${t.transaction_date && t.transaction_date !== t.date
                 ? `<br><span style="font-size:0.78em;color:var(--text-secondary);" title="The date this was actually charged, before being aligned to its billing month">purchased ${escapeHtml(t.transaction_date)}</span>`
-                : ''}</td>
+                : ''}${t.duplicate ? '<br><span style="font-size:0.78em;color:var(--text-secondary);">duplicate — skipped</span>' : ''}</td>
             <td>${escapeHtml(t.merchant)}</td>
             <td class="amount-cell">${t.installment ? escapeHtml(t.installment) : ''}</td>
             <td>
@@ -105,13 +106,15 @@ function showImportPreview(result) {
     const preview = document.getElementById('importPreview');
     const warning = document.getElementById('importDuplicateWarning');
 
-    const uncatCount = result.transactions.filter(t => t.category === 'Uncategorized').length;
+    const uncatCount = result.transactions.filter(t => !t.duplicate && t.category === 'Uncategorized').length;
+    const newCount = result.transactions.length - result.duplicate_count;
     let summary = `Found ${result.transactions.length} transactions`;
+    if (result.duplicate_count > 0) summary += ` — <strong>${newCount} new</strong>, ${result.duplicate_count} already imported`;
     if (uncatCount > 0) summary += ` — <span style="color:#ffc107;">⚠ ${uncatCount} uncategorized</span>`;
     document.getElementById('importSummary').innerHTML = summary;
 
     if (result.duplicate_count > 0) {
-        warning.textContent = `⚠️ ${result.duplicate_count} transaction(s) look like duplicates (same date, merchant, amount, and card already in the database). You can still import — duplicates will be added as separate entries.`;
+        warning.textContent = `⚠️ ${result.duplicate_count} transaction(s) are already in the database (same card, amount, and merchant, dated the same by purchase or billing date) and will be skipped. They're greyed out below.`;
         warning.classList.remove('hidden');
     } else {
         warning.classList.add('hidden');
@@ -167,7 +170,8 @@ async function confirmImport() {
         const result = await resp.json();
         if (!resp.ok) { alert(result.error || 'Save failed'); return; }
 
-        alert(`✅ Successfully imported ${result.inserted} transactions.`);
+        alert(`✅ Successfully imported ${result.inserted} transactions.`
+            + (result.skipped_duplicates ? ` Skipped ${result.skipped_duplicates} already in the database.` : ''));
         resetImport();
         // Refresh dashboard data
         const data = await fetch('/api/transactions').then(r => r.json());

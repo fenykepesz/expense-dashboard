@@ -181,6 +181,11 @@
             margin-bottom: 5px;
         }
 
+        .card .card-note {
+            font-size: 0.8em;
+            opacity: 0.85;
+        }
+
         .controls {
             display: flex;
             gap: 20px;
@@ -1051,7 +1056,7 @@
             </div>
             <h1>💳 Personal Expense Dashboard</h1>
             <p>Track and analyze your spending patterns</p>
-            <span class="version-badge">v1.38.0</span>
+            <span class="version-badge">v1.39.0</span>
 
             <!-- Tab Navigation -->
             <nav class="tab-nav">
@@ -1743,7 +1748,19 @@
         <!-- ===== Net Worth Tab ===== -->
         <div id="tab-networth" class="hidden">
 
-            <div class="summary-cards" id="netWorthCards" style="margin-bottom:20px;"></div>
+            <div class="summary-cards" id="netWorthCards" style="margin-bottom:12px;"></div>
+
+            <!-- Which two months the cards compare; "" = latest / the month before -->
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:0.875em;color:var(--text-secondary);">
+                <span>Compare</span>
+                <select id="netWorthCompareFrom" onchange="renderNetWorth()" style="height:32px;padding:0 8px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);"></select>
+                <span>→</span>
+                <select id="netWorthCompareTo" onchange="renderNetWorth()" style="height:32px;padding:0 8px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);"></select>
+            </div>
+            <details id="netWorthStaleDetails" class="hidden" style="margin-bottom:20px;font-size:0.875em;">
+                <summary id="netWorthStaleSummary" style="cursor:pointer;color:var(--text-secondary);"></summary>
+                <div id="netWorthStaleList" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
+            </details>
 
             <div class="chart-container" style="margin-bottom:20px;">
                 <div style="margin-bottom:16px;">

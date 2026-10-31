@@ -137,6 +137,66 @@ with a top-level net worth view. Decided so far:
   dropdown) — no login/auth, stays a single local tool operated by one person
 - **Frontend**: split `index.html`'s inline JS into per-dashboard files before/while adding
   the new dashboards, rather than growing one monolithic file further
+- [x] **Net Worth: like-for-like Change card, update tracker, Compare month picker (v1.39.0)** —
+  the old "1-Month Change" was total(latest) − total(previous), and the user asked what value it
+  really had: updates arrive item by item, so it silently mixed real changes with carried-forward
+  zeros, and a new item's first balance read as growth. Now: **Change (From → To)** counts only
+  items that existed at From *and* have a real entry in To, with a coverage line ("based on 1 of 9
+  items updated for 2026-10 · 1 new not counted"); **Updated for <To>** shows "23 / 43" plus an
+  expandable list of items still on an older balance (with their last entry month); a **Compare**
+  From → To pair of month selects under the cards ("" = Latest / Month before, so the default
+  follows new data) drives all cards. Needs per-item `data_months` (real-entry months, never
+  carried-forward ones) from `get_net_worth_series`.
+- [x] **Net Worth: excluded imported bank rows still set the balance (v1.39.0)** — a checking
+  account kept its old balance in Net Worth after two excluded "קניה-אינטרנט" transfers into money
+  market funds dropped the bank's real balance; `get_net_worth_series` filtered out
+  `excluded = 1` rows entirely, so the money was counted both in the bank and in the funds. Exclusion
+  is a cash-flow concept: a row's `balance_after` is the bank's own figure and now always anchors
+  the running balance; only excluded manual rows (no balance_after) are still skipped.
+- [x] **Net Worth: item pills show fund number and latest value (v1.39.0)** — several funds share
+  a name (four "אלטשולר שחם השתלמות כללי"), so the pills couldn't be told apart. Each pill now has
+  a second sub-line (`netWorthValueLine()`): `#fund_number` for funds (newly included in the fund
+  series from `get_net_worth_series`) and the item's latest non-null balance for every item.
+- [x] **Net Worth: chart and cards end at the selection's own newest month (v1.39.0)** — with
+  only one study fund selected (last entry 30/09), the chart still ran to October and the
+  1-Month Change card read 0: the series' right edge is set by whichever item has the newest data
+  anywhere (here 4 bank transactions dated October), and past an item's last entry its balance is
+  only carried forward. New per-item `last_data_month` from `get_net_worth_series` (for bank
+  accounts the last transaction's month, not the import date); `renderNetWorth()` trims months to
+  the newest one among the selected items, so the chart, cards and Latest Balances table all stop
+  there, and the change card names the two months it compares. Same fund now shows 2026-08 →
+  2026-09 ▲ 1,500. Also the y-axis: auto-fitted (~98K–100K) made a 0.5% dip look like a crash,
+  but a zero baseline (tried first) flattened a 1.5% rise into nothing — user asked for the middle.
+  Now the axis spans at least `NET_WORTH_MIN_AXIS_SPAN` (10%) of the peak value with the data
+  centred (as suggestedMin/Max, so ticks stay round): that fund shows 94K–104K; the household
+  total, whose real swings are bigger, still fits itself. The line uses monotone
+  interpolation so it never sags below two equal carried-forward months.
+- [x] **Credit Cards: import now skips duplicates instead of only warning (v1.39.0)** — a
+  multi-card `.xls` covering 28 Jun–31 Aug was imported on top of the already-imported June–August
+  statements and all 97 of its rows went in as duplicates (since deleted, after a backup). Two
+  causes: the import only ever *warned* ("duplicates will be added as separate entries") in a
+  line of text inside the preview, which was easy to miss; and the check was an exact
+  date+merchant+amount+card match, which missed rows where the old PDF parser had left text
+  reversed (`CBA`/`ABC`, `)3002(`/`(2003)`, `0991`/`1990`) or where one export dates a charge by
+  billing month and the other by purchase day (installments, late-month charges). New
+  `db.filter_new_transactions` (replaces `check_duplicates`): same card + amount + normalized
+  merchant, and either row's billing or purchase date equal to the other's; differing installment
+  numbers never match (3/4 can't swallow 4/4); one-to-one, so two genuine identical charges still
+  import when the DB holds only one. Confirm re-filters server-side and skips them, like the bank
+  import; the preview greys duplicates out and puts "N new, M already imported" in its heading.
+  Replaying the deleted batch through it: 97/97 caught.
+  **Same release: the card `.xls` parser now dates installments like the PDF parser.** The very
+  next import flagged חנות לדוגמה's genuine 4/4 payment as a duplicate of 1/4: `excel_to_json.py`
+  only read the first 6 columns, so every installment arrived dated by its original purchase date
+  (28/06) with no installment number, and the "different installment numbers never match" guard
+  had nothing to compare. The current export has 10 columns — col 8 details carries "תשלום - N מ
+  - M", col 9 the billing date. New `assign_billing_dates()` applies the PDF parser's v1.30.0 rule
+  per bill (grouped by billing date, since one .xls can hold several bills): installment rows and
+  rows outside the bill's dominant month move to the 1st of that month; `installment` ("N/M") and
+  `transaction_date` (purchase date) are now filled. Old 6-column exports still parse, as one bill.
+  Checked on both of the day's real exports: the earlier one now dates everything in August
+  exactly like the stored PDF imports (still 97/97 duplicates); the newer one is 91 new, 0
+  duplicates, with חנות לדוגמה as 2026-09-01 4/4.
 - [x] **Bank Accounts: category rules for bank imports (v1.38.0)** — every imported bank
   transaction came in "Uncategorized": the bank import never had a categorization step at all
   (the credit card import's `category_rules.json` lookup was never wired into it). New

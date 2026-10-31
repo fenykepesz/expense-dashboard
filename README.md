@@ -19,7 +19,7 @@ Each data type is imported from its own tab — imports live at the bottom of th
 
 ## 🎯 Features
 
-- **In-Browser Import**: Drag-and-drop a Bank Leumi `.xls` or `.pdf` statement directly into the dashboard — no command line needed. Preview transactions, see duplicate warnings, and review skipped zero/negative-amount rows before confirming.
+- **In-Browser Import**: Drag-and-drop a Bank Leumi `.xls` or `.pdf` statement directly into the dashboard — no command line needed. Preview transactions and review skipped zero/negative-amount rows before confirming. Transactions already in the database are greyed out in the preview and skipped — even when one file dates a charge by purchase day and the other by billing month, or a PDF reversed part of the merchant name — so overlapping statements are safe to import.
 - **Automatic Categorization**: Merchants are categorized automatically using saved rules. Any category you assign during import is saved as a rule and applied to that merchant's existing transactions too.
 - **Merchant Manager**: View every merchant with its transaction count, change its category, and optionally save the change as a rule for future imports.
 - **Category Management**: Add custom categories or delete any category (including built-ins, except "Uncategorized"). Categories live in the database — no separate file to maintain.

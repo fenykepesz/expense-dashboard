@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -1569,18 +1570,60 @@ def update_merchant_category(merchant, new_category, db_path=None):
         )
 
 
-def check_duplicates(transactions, db_path=None):
-    count = 0
+def _merchant_match_key(merchant):
+    """Merchant name normalized so the same merchant read from a PDF and
+    from an .xls compares equal. The PDF parser can leave Latin words and
+    digit runs reversed and brackets flipped inside Hebrew text ("CBA" vs
+    "ABC", ")3002(" vs "(2003)"), so punctuation is dropped and each
+    Latin/digit run is reduced to its sorted characters."""
+    letters = re.sub(r"[^\w֐-׿]|_", "", merchant.lower())
+    return re.sub(r"[a-z0-9]+", lambda m: "".join(sorted(m.group())), letters)
+
+
+def filter_new_transactions(transactions, db_path=None):
+    """Split credit card rows into (new, duplicates) against the database.
+
+    A row is a duplicate of an existing one with the same card, amount and
+    merchant (see _merchant_match_key) when their dates line up: either
+    row's billing date or purchase date (transaction_date) equals the
+    other's — one export dates installments/late charges by billing month,
+    another by purchase day. Rows that both carry an installment number
+    must also agree on it, so 3/4 never swallows 4/4.
+
+    Matching is one-to-one: each existing row can absorb only one incoming
+    row, so two genuine identical charges (two ₪10 orders on the same day)
+    still import when the database holds just one of them.
+    """
+    if not transactions:
+        return [], []
+    dates = [d for t in transactions for d in (t["date"], t.get("transaction_date")) if d]
     with _connect(db_path) as conn:
-        for t in transactions:
-            row = conn.execute(
-                "SELECT 1 FROM transactions "
-                "WHERE date=? AND merchant=? AND amount=? AND card=? LIMIT 1",
-                (t["date"], t["merchant"], t["amount"], t["card"]),
-            ).fetchone()
-            if row:
-                count += 1
-    return count
+        existing = [dict(r) for r in conn.execute(
+            "SELECT id, date, transaction_date, merchant, amount, card, installment "
+            "FROM transactions WHERE (date BETWEEN ? AND ?) OR (transaction_date BETWEEN ? AND ?)",
+            (min(dates), max(dates), min(dates), max(dates)),
+        ).fetchall()]
+
+    pool = {}
+    for e in existing:
+        key = (e["card"], round(e["amount"], 2), _merchant_match_key(e["merchant"]))
+        pool.setdefault(key, []).append(e)
+
+    new, duplicates = [], []
+    for t in transactions:
+        candidates = pool.get((t["card"], round(t["amount"], 2), _merchant_match_key(t["merchant"])), [])
+        t_dates = {d for d in (t["date"], t.get("transaction_date")) if d}
+        match = next((
+            e for e in candidates
+            if t_dates & {d for d in (e["date"], e["transaction_date"]) if d}
+            and not (t.get("installment") and e["installment"] and t["installment"] != e["installment"])
+        ), None)
+        if match:
+            candidates.remove(match)
+            duplicates.append(t)
+        else:
+            new.append(t)
+    return new, duplicates
 
 
 # ── Bank accounts ─────────────────────────────────────────────────────────────
@@ -1872,11 +1915,15 @@ def get_net_worth_series(db_path=None):
     later for an item nobody's updated recently. `balances[-1]` for such an
     item is a carried-forward value, not a confirmed one; comparing
     `last_updated` against `months[-1]` is how a caller tells the two apart.
+    `data_months` lists every month (YYYY-MM) holding a real data point —
+    an entry, not a carried-forward value — and `last_data_month` is the
+    newest of them. For a bank account those are transaction months, so
+    last_data_month can be a month before last_updated (the import date).
     """
     with _connect(db_path) as conn:
         funds = conn.execute(
             """
-            SELECT f.id, f.name, f.fund_type, m.name AS owner_name
+            SELECT f.id, f.name, f.fund_type, f.fund_number, m.name AS owner_name
             FROM funds f LEFT JOIN household_members m ON m.id = f.owner_id
             WHERE f.is_deleted = 0 AND f.excluded_from_net_worth = 0 ORDER BY f.name
             """
@@ -1904,8 +1951,8 @@ def get_net_worth_series(db_path=None):
             "SELECT fund_id, date, balance FROM fund_balances ORDER BY date"
         ).fetchall()
         bank_rows = conn.execute(
-            "SELECT account_id, date, amount, balance_after FROM bank_transactions "
-            "WHERE excluded = 0 ORDER BY date, id"
+            "SELECT account_id, date, amount, balance_after, excluded FROM bank_transactions "
+            "ORDER BY date, id"
         ).fetchall()
         stock_value_rows = conn.execute(
             "SELECT holding_id, date, quantity, price_per_unit FROM stock_values ORDER BY date"
@@ -1947,7 +1994,10 @@ def get_net_worth_series(db_path=None):
         series.append({
             "key": f"fund-{f['id']}", "kind": "fund", "name": f["name"],
             "fund_type": f["fund_type"], "owner_name": f["owner_name"],
+            "fund_number": f["fund_number"],
             "balances": balances, "last_updated": last_updated,
+            "data_months": sorted(by_month),
+            "last_data_month": max(by_month, default=None),
         })
 
     for a in accounts:
@@ -1955,10 +2005,18 @@ def get_net_worth_series(db_path=None):
         running = 0.0
         for r in bank_rows:
             if r["account_id"] == a["id"]:
+                # Excluding a row keeps it out of cash flow, but an imported
+                # row's balance_after is still the bank's real balance — the
+                # money did leave. Skipping it left an account at its
+                # pre-purchase balance after two excluded transfers into
+                # funds, counting that money twice. Only an excluded manual
+                # row (no bank balance to trust) is skipped.
                 if r["balance_after"] is not None:
                     running = r["balance_after"]
-                else:
+                elif not r["excluded"]:
                     running += r["amount"]
+                else:
+                    continue
                 month_end[r["date"][:7]] = round(running, 2)
         balances, last = [], None
         for month in months:
@@ -1972,6 +2030,10 @@ def get_net_worth_series(db_path=None):
             "fund_type": None, "owner_name": a["owner_name"],
             "balances": balances, "latest_date": a["last_imported_date"],
             "last_updated": a["last_imported_date"],
+            # The month the balance actually reflects — unlike last_updated,
+            # which is the import date and can be a month later
+            "data_months": sorted(month_end),
+            "last_data_month": max(month_end, default=None),
         })
 
     for s in stocks:
@@ -1994,6 +2056,8 @@ def get_net_worth_series(db_path=None):
             "key": f"stock-{s['id']}", "kind": "stock", "name": s["symbol"],
             "fund_type": None, "owner_name": s["owner_name"], "holding_type": s["holding_type"],
             "balances": balances, "last_updated": last_updated,
+            "data_months": sorted(by_month),
+            "last_data_month": max(by_month, default=None),
         })
 
     return {"months": months, "series": series}

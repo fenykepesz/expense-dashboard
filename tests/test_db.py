@@ -124,23 +124,73 @@ def test_update_merchant_category(tmp_db):
     assert all(r["category"] == "Entertainment" for r in coffee)
 
 
-def test_check_duplicates_exact_match(tmp_db):
+def _txn(**kw):
+    base = {"date": "2026-08-27", "merchant": "ABC ביטוח", "amount": 75.5,
+            "category": "Insurance", "month": "August", "year": 2026, "card": "0123"}
+    return {**base, **kw}
+
+
+def test_filter_new_transactions_exact_match(tmp_db):
     db.insert_transactions(SAMPLE[:1], tmp_db)
-    count = db.check_duplicates(SAMPLE[:1], tmp_db)
-    assert count == 1
+    new, dups = db.filter_new_transactions(SAMPLE[:1], tmp_db)
+    assert (len(new), len(dups)) == (0, 1)
 
 
-def test_check_duplicates_no_match(tmp_db):
+def test_filter_new_transactions_no_match(tmp_db):
     db.insert_transactions(SAMPLE[:1], tmp_db)
     different = [{"date": "2025-06-01", "merchant": "New Shop", "amount": 99.0, "card": "9999"}]
-    assert db.check_duplicates(different, tmp_db) == 0
+    new, dups = db.filter_new_transactions(different, tmp_db)
+    assert (len(new), len(dups)) == (1, 0)
 
 
-def test_check_duplicates_partial(tmp_db):
+def test_filter_new_transactions_partial(tmp_db):
     db.insert_transactions(SAMPLE, tmp_db)
-    # First two match, last is new
     new_txn = [{"date": "2025-01-01", "merchant": "Brand New", "amount": 1.0, "card": "0000"}]
-    assert db.check_duplicates(SAMPLE[:2] + new_txn, tmp_db) == 2
+    new, dups = db.filter_new_transactions(SAMPLE[:2] + new_txn, tmp_db)
+    assert new == new_txn
+    assert len(dups) == 2
+
+
+def test_filter_new_transactions_ignores_pdf_reversed_text(tmp_db):
+    # The PDF parser left Latin words / digits reversed and brackets flipped
+    db.insert_transactions([
+        _txn(merchant="CBA ביטוח"),
+        _txn(merchant='חברה לדוגמה )3002( בע"מ', amount=310.25),
+    ], tmp_db)
+    incoming = [_txn(), _txn(merchant='חברה לדוגמה (2003) בע"מ', amount=310.25)]
+    new, dups = db.filter_new_transactions(incoming, tmp_db)
+    assert (len(new), len(dups)) == (0, 2)
+
+
+def test_filter_new_transactions_purchase_vs_billing_date(tmp_db):
+    # Stored dated by billing month with its purchase date; the new export
+    # dates the same charge by purchase day
+    db.insert_transactions([_txn(date="2026-08-01", transaction_date="2026-07-31", merchant="WOLT")], tmp_db)
+    new, dups = db.filter_new_transactions([_txn(date="2026-07-31", merchant="WOLT")], tmp_db)
+    assert (len(new), len(dups)) == (0, 1)
+
+
+def test_filter_new_transactions_keeps_next_installment(tmp_db):
+    db.insert_transactions([
+        _txn(date="2026-07-01", transaction_date="2026-06-28", installment="1/4", amount=1200.0),
+        _txn(date="2026-08-01", transaction_date="2026-06-28", installment="2/4", amount=1200.0),
+    ], tmp_db)
+    incoming = [_txn(date="2026-09-01", transaction_date="2026-06-28", installment="3/4", amount=1200.0)]
+    new, dups = db.filter_new_transactions(incoming, tmp_db)
+    assert (len(new), len(dups)) == (1, 0)
+
+
+def test_filter_new_transactions_is_one_to_one(tmp_db):
+    # Two genuine identical charges; the database only holds one of them
+    db.insert_transactions([_txn(merchant="WOLT", amount=10.0)], tmp_db)
+    new, dups = db.filter_new_transactions([_txn(merchant="WOLT", amount=10.0)] * 2, tmp_db)
+    assert (len(new), len(dups)) == (1, 1)
+
+
+def test_filter_new_transactions_different_card_or_date_is_new(tmp_db):
+    db.insert_transactions([_txn()], tmp_db)
+    new, _ = db.filter_new_transactions([_txn(card="1234"), _txn(date="2026-08-28")], tmp_db)
+    assert len(new) == 2
 
 
 # ── Category tests ────────────────────────────────────────────────────────────

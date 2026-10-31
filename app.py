@@ -172,9 +172,12 @@ def import_file():
     finally:
         os.unlink(tmp_path)
 
-    duplicate_count = db.check_duplicates(expenses)
+    _, duplicates = db.filter_new_transactions(expenses)
+    duplicate_ids = {id(d) for d in duplicates}
+    for e in expenses:
+        e['duplicate'] = id(e) in duplicate_ids
     return jsonify({
-        'transactions': expenses, 'duplicate_count': duplicate_count,
+        'transactions': expenses, 'duplicate_count': len(duplicates),
         'skipped': skipped, 'reconciliation': reconciliation,
     })
 
@@ -192,7 +195,10 @@ def import_confirm():
         pass
 
     transactions = data['transactions']
-    count = db.insert_transactions(transactions)
+    # Re-filter server-side so a stale preview can never double-insert —
+    # same as the bank import. Duplicates are skipped, not added.
+    new, duplicates = db.filter_new_transactions(transactions)
+    count = db.insert_transactions(new) if new else 0
 
     # Apply each merchant's category to all existing transactions and save as rule
     merchant_categories = {}
@@ -205,7 +211,7 @@ def import_confirm():
         rules[merchant] = category
     save_category_rules(rules)
 
-    return jsonify({'inserted': count}), 201
+    return jsonify({'inserted': count, 'skipped_duplicates': len(duplicates)}), 201
 
 
 # --- Merchants ---

@@ -65,19 +65,19 @@ def test_import_confirm_data_in_db(client):
 
 # ---- duplicate detection ----
 
-def test_check_duplicates_via_db(client_with_data, tmp_path, monkeypatch):
-    test_db = tmp_path / "test.db"
-    monkeypatch.setattr(db, "DB_PATH", test_db)
-    db.init_db(test_db)
-    db.insert_transactions(SAMPLE, test_db)
-    count = db.check_duplicates(SAMPLE, test_db)
-    assert count == 2
+def test_import_confirm_skips_duplicates(client_with_data):
+    extra = {"date": "2024-03-01", "merchant": "Bakery", "amount": 12.0,
+             "category": "Food & Dining", "month": "March", "year": 2024, "card": "1234"}
+    resp = client_with_data.post('/api/import/confirm',
+                                 data=json.dumps({'transactions': SAMPLE + [extra]}),
+                                 content_type='application/json')
+    assert resp.get_json() == {'inserted': 1, 'skipped_duplicates': 2}
+    assert len(client_with_data.get('/api/transactions').get_json()) == 3
 
 
 def test_no_duplicates_on_fresh_db(client):
-    test_db = flask_app.db.DB_PATH
-    count = db.check_duplicates(SAMPLE, test_db)
-    assert count == 0
+    new, dups = db.filter_new_transactions(SAMPLE, flask_app.db.DB_PATH)
+    assert (len(new), len(dups)) == (2, 0)
 
 
 # ---- /api/import with bad file type ----

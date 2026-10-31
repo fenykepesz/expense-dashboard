@@ -5,6 +5,7 @@ let netWorthMode = 'total'; // 'total' | 'type' | 'item'
 
 // Palette lives in shared.js (CHART_PALETTE) — alias kept for readability
 const NET_WORTH_PALETTE = CHART_PALETTE;
+const NET_WORTH_MIN_AXIS_SPAN = 0.10; // y-axis covers at least 10% of the peak value
 
 // Order matters: colorIndex for the "By Type" chart view is derived from
 // iteration order, so new types must be APPENDED, never inserted, to keep
@@ -53,6 +54,18 @@ function netWorthSubLine(s) {
     if (s.kind === 'bank' && s.latest_date) {
         parts.push(`updated ${s.latest_date}`);
     }
+    return parts.join(' · ');
+}
+
+// Fund number (funds share names — four "אלטשולר שחם השתלמות כללי" — so
+// the number is what tells them apart) plus the item's latest value: its
+// last non-null balance, i.e. the newest real figure or the one carried
+// forward from it.
+function netWorthValueLine(s) {
+    const parts = [];
+    if (s.kind === 'fund' && s.fund_number) parts.push(`#${s.fund_number}`);
+    const latest = [...s.balances].reverse().find(v => v !== null);
+    if (latest !== undefined) parts.push(formatCurrency(latest));
     return parts.join(' · ');
 }
 
@@ -172,9 +185,11 @@ function renderNetWorthItemPicker() {
             btn.dataset.key = s.key;
             btn.dataset.group = group;
             const subLine = netWorthSubLine(s);
+            const valueLine = netWorthValueLine(s);
             btn.innerHTML = `${netWorthIcon(s)} ${escapeHtml(s.name)}` +
-                (subLine ? `<span class="picker-owner-sub">${escapeHtml(subLine)}</span>` : '');
-            btn.title = subLine;
+                (subLine ? `<span class="picker-owner-sub">${escapeHtml(subLine)}</span>` : '') +
+                (valueLine ? `<span class="picker-owner-sub">${escapeHtml(valueLine)}</span>` : '');
+            btn.title = [subLine, valueLine].filter(Boolean).join('\n');
             wirePickerToggle(container, allBtn, btn);
             row.appendChild(btn);
             itemBtns.push(btn);
@@ -245,31 +260,80 @@ function sumSeries(seriesList, monthCount) {
 
 function renderNetWorth() {
     if (!netWorthData) return;
-    const months = netWorthData.months;
     const selected = getSelectedNetWorthSeries();
+    // End at the newest month the SELECTED items have real data for, not
+    // the full series' right edge — that's set by whichever item (selected
+    // or not) has the newest data, and past it every selected balance would
+    // only be carried forward: a flat tail on the chart and a "1-month
+    // change" of 0. Series arrays stay full length; everything below reads
+    // them only up to months.length.
+    const newestDataMonth = selected.map(s => s.last_data_month).filter(Boolean).sort().pop();
+    const endIdx = netWorthData.months.indexOf(newestDataMonth);
+    const months = endIdx === -1 ? netWorthData.months : netWorthData.months.slice(0, endIdx + 1);
 
     renderNetWorthCards(selected, months);
     renderNetWorthChart(selected, months);
     renderNetWorthTable(selected, months);
 }
 
+// Refills a Compare select for the current month range (newest first),
+// keeping the user's choice while it's still in range. "" is the default
+// option — "latest" for To, "the month before" for From — so the cards
+// follow new data automatically until a month is picked explicitly.
+function syncCompareSelect(id, months, defaultLabel) {
+    const select = document.getElementById(id);
+    const current = select.value;
+    select.innerHTML = `<option value="">${escapeHtml(defaultLabel)}</option>` +
+        [...months].reverse().map(m => `<option value="${m}">${m}</option>`).join('');
+    select.value = months.includes(current) ? current : '';
+    return select.value;
+}
+
 function renderNetWorthCards(selected, months) {
     const cards = document.getElementById('netWorthCards');
+    const staleDetails = document.getElementById('netWorthStaleDetails');
     if (!months.length || !selected.length) {
         cards.innerHTML = '';
+        staleDetails.classList.add('hidden');
         return;
     }
-    const last = months.length - 1;
+
+    const toChoice = syncCompareSelect('netWorthCompareTo', months, `Latest (${months[months.length - 1]})`);
+    const toIdx = toChoice ? months.indexOf(toChoice) : months.length - 1;
+    const fromChoice = syncCompareSelect('netWorthCompareFrom', months,
+        toIdx > 0 ? `Month before (${months[toIdx - 1]})` : 'Month before');
+    const fromIdx = fromChoice ? months.indexOf(fromChoice) : toIdx - 1;
+    const toMonth = months[toIdx];
+
     const total = sumSeries(selected, months.length);
-    const fundsTotal = sumSeries(selected.filter(s => s.kind === 'fund' || s.kind === 'stock'), months.length)[last];
-    const bankTotal = sumSeries(selected.filter(s => s.kind === 'bank'), months.length)[last];
-    const change = last > 0 && total[last - 1] !== null && total[last] !== null
-        ? total[last] - total[last - 1] : null;
+    const fundsTotal = sumSeries(selected.filter(s => s.kind === 'fund' || s.kind === 'stock'), months.length)[toIdx];
+    const bankTotal = sumSeries(selected.filter(s => s.kind === 'bank'), months.length)[toIdx];
+
+    // Like-for-like change: only items that already existed at From AND
+    // have a real entry in the To month. A new item's first balance isn't
+    // growth, and a carried-forward balance isn't a measured change — both
+    // used to masquerade as one. The coverage line says how complete it is.
+    let changeHtml;
+    if (fromIdx < 0 || fromIdx >= toIdx) {
+        changeHtml = `<div class="amount">—</div><div class="card-note">Pick a From month before ${escapeHtml(toMonth)}</div>`;
+    } else {
+        const existing = selected.filter(s => s.balances[fromIdx] !== null);
+        const counted = existing.filter(s => s.data_months.includes(toMonth));
+        const change = counted.reduce((sum, s) => sum + s.balances[toIdx] - s.balances[fromIdx], 0);
+        const newCount = selected.filter(s => s.balances[fromIdx] === null && s.balances[toIdx] !== null).length;
+        changeHtml = `
+            <div class="amount">${counted.length ? (change >= 0 ? '▲ ' : '▼ ') + formatCurrency(Math.abs(change)) : '—'}</div>
+            <div class="card-note">based on ${counted.length} of ${existing.length} items updated for ${escapeHtml(toMonth)}${newCount ? ` · ${newCount} new not counted` : ''}</div>`;
+    }
+
+    // Update tracker: which items have a real entry for the To month
+    const withValue = selected.filter(s => s.balances[toIdx] !== null);
+    const stale = withValue.filter(s => !s.data_months.includes(toMonth));
 
     cards.innerHTML = `
         <div class="card">
-            <h3>Net Worth (${escapeHtml(months[last])})</h3>
-            <div class="amount">${formatCurrency(total[last] || 0)}</div>
+            <h3>Net Worth (${escapeHtml(toMonth)})</h3>
+            <div class="amount">${formatCurrency(total[toIdx] || 0)}</div>
         </div>
         <div class="card">
             <h3>Long-Term Funds</h3>
@@ -280,10 +344,25 @@ function renderNetWorthCards(selected, months) {
             <div class="amount">${formatCurrency(bankTotal || 0)}</div>
         </div>
         <div class="card">
-            <h3>1-Month Change</h3>
-            <div class="amount">${change === null ? '—' : (change >= 0 ? '▲ ' : '▼ ') + formatCurrency(Math.abs(change))}</div>
+            <h3>Change${fromIdx >= 0 && fromIdx < toIdx ? ` (${escapeHtml(months[fromIdx])} → ${escapeHtml(toMonth)})` : ''}</h3>
+            ${changeHtml}
+        </div>
+        <div class="card">
+            <h3>Updated for ${escapeHtml(toMonth)}</h3>
+            <div class="amount">${withValue.length - stale.length} / ${withValue.length}</div>
+            <div class="card-note">${stale.length ? `${stale.length} still on an older balance — listed below` : 'everything is up to date'}</div>
         </div>
     `;
+
+    staleDetails.classList.toggle('hidden', !stale.length);
+    document.getElementById('netWorthStaleSummary').textContent =
+        `${stale.length} item${stale.length === 1 ? '' : 's'} not yet updated for ${toMonth}`;
+    document.getElementById('netWorthStaleList').innerHTML = stale.map(s => `
+        <span class="excluded-pill" style="background:var(--table-header-bg);color:var(--text-primary);border-color:var(--border-color);">
+            ${netWorthIcon(s)} ${escapeHtml(s.name)}${s.kind === 'fund' && s.fund_number ? ` #${escapeHtml(s.fund_number)}` : ''}
+            <span style="color:var(--text-secondary);">· last entry ${escapeHtml(s.last_data_month || '—')}</span>
+        </span>
+    `).join('');
 }
 
 function renderNetWorthChart(selected, months) {
@@ -310,7 +389,7 @@ function renderNetWorthChart(selected, months) {
         // filtering never repaints the survivors
         netWorthData.series.forEach((s, i) => {
             if (selected.includes(s)) {
-                datasets.push({ label: s.name, data: s.balances, colorIndex: i });
+                datasets.push({ label: s.name, data: s.balances.slice(0, months.length), colorIndex: i });
             }
         });
     }
@@ -329,8 +408,26 @@ function renderNetWorthChart(selected, months) {
             fill: netWorthMode === 'total',
             spanGaps: false,
             tension: 0.3,
+            // Never curves past the real points — a plain cubic sagged
+            // below two equal carried-forward months, inventing a dip
+            cubicInterpolationMode: 'monotone',
         };
     });
+
+    // Y-axis range: a middle ground between auto-fitting (a 0.5% dip in one
+    // fund filled the chart and looked like a crash) and a zero baseline
+    // (a 1.5% rise became an invisible flat line). The axis spans at least
+    // NET_WORTH_MIN_AXIS_SPAN of the peak value, data centred, so direction
+    // shows without exaggeration; a series whose own swings are bigger than
+    // that simply fits to them. Suggested bounds only — Chart.js still
+    // rounds them out to clean tick values.
+    const values = chartDatasets.flatMap(d => d.data).filter(v => v !== null);
+    const lo = Math.min(...values), hi = Math.max(...values);
+    const pad = Math.max(0, Math.max(Math.abs(lo), Math.abs(hi)) * NET_WORTH_MIN_AXIS_SPAN - (hi - lo)) / 2;
+    const yRange = values.length ? {
+        suggestedMin: lo >= 0 ? Math.max(0, lo - pad) : lo - pad,
+        suggestedMax: hi + pad,
+    } : {};
 
     netWorthChart = new Chart(ctx, {
         type: 'line',
@@ -357,6 +454,7 @@ function renderNetWorthChart(selected, months) {
                     grid: { color: getThemeColors().gridColor },
                 },
                 y: {
+                    ...yRange,
                     ticks: {
                         color: getThemeColors().textColor,
                         callback: v => formatCurrency(v),
@@ -376,7 +474,7 @@ function renderNetWorthTable(selected, months) {
     }
     body.innerHTML = selected.map(s => {
         let latestIdx = -1;
-        for (let i = s.balances.length - 1; i >= 0; i--) {
+        for (let i = months.length - 1; i >= 0; i--) {
             if (s.balances[i] !== null) { latestIdx = i; break; }
         }
         const group = NET_WORTH_TYPE_LABELS[netWorthGroupOf(s)] || '';
