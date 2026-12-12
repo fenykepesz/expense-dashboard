@@ -708,4 +708,4 @@ def test_lookthrough_overlap_concentration_merged_routes_empty_by_default(client
     concentration = client.get("/api/lookthrough/concentration").get_json()
     assert concentration["total_portfolio"] == 0
     merged = client.get("/api/lookthrough/merged").get_json()
-    assert merged == {"breakdown": [], "unmatched_direct": [], "active_funds": []}
+    assert merged == {"breakdown": [], "unmatched_direct": [], "active_funds": [], "direct_needs_rate": []}

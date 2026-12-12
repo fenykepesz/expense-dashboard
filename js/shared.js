@@ -77,6 +77,10 @@ const formatCurrency = (amount) => {
     }).format(amount);
 };
 
+// Only stock prices and cost bases can be in dollars; every total is in shekels.
+const CURRENCY_SIGNS = { ILS: '₪', USD: '$' };
+const formatMoney = (amount, currency = 'ILS') => CURRENCY_SIGNS[currency] + formatCurrency(amount);
+
 // Helper function to sort months chronologically
 function sortMonthsChronologically(months) {
     const monthOrder = {

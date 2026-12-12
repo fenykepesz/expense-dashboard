@@ -338,6 +338,8 @@
             cursor: help;
         }
 
+        [data-theme="dark"] .stock-warn { color: #fb9a63; }
+
         .year-btn.active .picker-owner-sub {
             color: rgba(255, 255, 255, 0.8);
         }
@@ -620,11 +622,18 @@
         .mu-when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 16px; border-radius: 12px; background: rgba(102, 126, 234, 0.1); }
         .mu-when > span { flex-basis: 100%; font-size: 0.9em; }
         .mu-when input { width: 165px; }
+        #muRates { flex-basis: 100%; }
+        #muRates:empty { display: none; }
+        .mu-rate { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
+        .mu-rate input { width: 90px; text-align: end; }
+        .mu-rate small { font-size: 0.9em; }
         .mu-row { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) 222px 124px 108px 150px; gap: 4px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border-color); }
         .mu-row > * { min-width: 0; }
         .mu-import-row { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) 150px; }
         .mu-head { font-size: 0.85em; color: var(--text-secondary); padding: 14px 0 6px; }
         .mu-head span:nth-child(3), .mu-head span:nth-child(5) { text-align: end; }
+        .mu-owner { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; margin-top: 14px; padding: 8px 12px; border-radius: 8px; background: var(--table-header-bg); font-variant-numeric: tabular-nums; }
+        .mu-owner small { color: var(--text-secondary); }
         .mu-name strong, .mu-name small, .mu-last small, .mu-change small { display: block; }
         .mu-name strong { font-weight: 600; text-align: left; }
         .mu-bank { margin-top: 6px; width: 100%; max-width: 240px; }
@@ -635,7 +644,7 @@
         .mu-box .mu-quantity { flex: 0 0 82px; padding-inline: 8px; }
         .mu-date input { width: 100%; padding: 8px 4px; }
         .mu-date-btn, .mu-link { border: none; background: none; color: var(--text-primary); font: inherit; font-size: 0.9em; padding: 8px 2px; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; white-space: nowrap; }
-        .mu-own-date { font-weight: 700; color: #c2410c; }
+        .mu-own-date { font-weight: 700; color: #4c5fd5; }
         .mu-link { padding: 8px 4px; text-decoration-style: solid; }
         .mu-end { text-align: end; }
         .mu-small { font-size: 0.82em; padding: 8px 12px; }
@@ -647,7 +656,8 @@
         .mu-message-warn { background: rgba(194, 65, 12, 0.12); color: #c2410c; }
         .mu-foot { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; padding-top: 16px; }
         #muImportSlot { margin-top: 16px; }
-        [data-theme="dark"] .mu-own-date, [data-theme="dark"] .mu-warn, [data-theme="dark"] .mu-message-warn { color: #fb9a63; }
+        [data-theme="dark"] .mu-own-date { color: #a3b4ff; }
+        [data-theme="dark"] .mu-warn, [data-theme="dark"] .mu-message-warn { color: #fb9a63; }
         [data-theme="dark"] .mu-ok { color: #4fd1c5; }
         #tab-monthly :is(button, input):focus-visible { outline: 3px solid #667eea; outline-offset: 1px; }
         #muToast { position: fixed; inset-inline: 16px; bottom: 20px; margin: auto; width: fit-content; max-width: calc(100% - 32px); padding: 12px 20px; border-radius: 12px; background: #1c2740; color: white; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); z-index: 1000; }
@@ -1139,7 +1149,7 @@
             </div>
             <h1>💳 Personal Expense Dashboard</h1>
             <p>Track and analyze your spending patterns</p>
-            <span class="version-badge">v1.41.0</span>
+            <span class="version-badge">v1.42.0</span>
 
             <!-- Tab Navigation -->
             <nav class="tab-nav">
@@ -1562,6 +1572,10 @@
                         <select id="newStockOwnerInput" style="height:34px;padding:0 10px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;">
                             <option value="">No owner</option>
                         </select>
+                        <select id="newStockCurrencyInput" aria-label="Currency" style="height:34px;padding:0 10px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;">
+                            <option value="ILS">₪ Shekel</option>
+                            <option value="USD">$ Dollar</option>
+                        </select>
                         <input type="number" step="0.01" id="newStockCostBasisInput" placeholder="Cost basis/unit (optional)"
                             style="height:34px;padding:0 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;width:180px;">
                         <button class="btn btn-primary" style="height:34px;font-size:0.875em;" onclick="addNewStockHolding()">+ Add</button>
@@ -1571,6 +1585,7 @@
                     Symbol is required. Cost Basis is the value already accounted for per unit — purchase price for
                     stock/ESPP, fair market value at vesting for RSU — used to tax only the gain, never the full
                     value. Leave it blank if unknown; Net Value will show a warning instead of guessing.
+                    Price and Cost Basis are in the holding's currency; Total Value and Net Value are always in shekels.
                     Click any column header to sort.
                 </p>
                 <div style="overflow-x:auto;">
@@ -1592,20 +1607,22 @@
                     <select id="stockValueHoldingSelect" style="height:34px;padding:0 10px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;" onchange="onStockValueHoldingChange()">
                         <option value="">Select a holding…</option>
                     </select>
-                    <input type="date" id="newStockValueDate" style="height:34px;padding:0 10px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;">
+                    <input type="date" id="newStockValueDate" onchange="suggestStockValueRate()" style="height:34px;padding:0 10px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;">
                     <input type="number" step="any" id="newStockValueQuantity" placeholder="Quantity"
                         style="height:34px;padding:0 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;width:120px;">
                     <input type="number" step="0.01" id="newStockValuePrice" placeholder="Price per unit"
                         style="height:34px;padding:0 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;width:140px;">
+                    <input type="number" step="any" id="newStockValueRate" class="hidden" placeholder="Dollar rate" title="Shekels per dollar on that date. Filled in from the Bank of Israel; you can change it."
+                        style="height:34px;padding:0 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;width:120px;">
                     <button class="btn btn-primary" style="height:34px;font-size:0.875em;" onclick="addStockValueEntry()">+ Add Value</button>
                 </div>
                 <div style="overflow-x:auto;">
                     <table class="transactions-table">
                         <thead><tr>
-                            <th>Date</th><th>Quantity</th><th>Price (unit)</th><th></th>
+                            <th>Date</th><th>Quantity</th><th>Price (unit)</th><th>Dollar Rate</th><th></th>
                         </tr></thead>
                         <tbody id="stockValuesBody">
-                            <tr><td colspan="4" class="no-data">Select a holding above to see its value history.</td></tr>
+                            <tr><td colspan="5" class="no-data">Select a holding above to see its value history.</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -1860,6 +1877,7 @@
                 <span>→</span>
                 <select id="netWorthCompareTo" onchange="renderNetWorth()" style="height:32px;padding:0 8px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);"></select>
             </div>
+            <p id="netWorthRateWarning" class="stock-warn hidden" style="margin-bottom:16px;"></p>
             <details id="netWorthStaleDetails" class="hidden" style="margin-bottom:20px;font-size:0.875em;">
                 <summary id="netWorthStaleSummary" style="cursor:pointer;color:var(--text-secondary);"></summary>
                 <div id="netWorthStaleList" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>

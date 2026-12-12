@@ -137,7 +137,8 @@ CREATE TABLE IF NOT EXISTS stock_holdings (
                                   -- NULL means "not entered yet" (see _compute_stock_value)
     is_deleted              INTEGER NOT NULL DEFAULT 0,
     excluded_from_net_worth INTEGER NOT NULL DEFAULT 0,
-    isin                    TEXT    NOT NULL DEFAULT ''
+    isin                    TEXT    NOT NULL DEFAULT '',
+    currency                TEXT    NOT NULL DEFAULT 'ILS' -- of cost_basis and price_per_unit
 );
 
 CREATE TABLE IF NOT EXISTS stock_values (
@@ -146,6 +147,7 @@ CREATE TABLE IF NOT EXISTS stock_values (
     date           TEXT    NOT NULL,
     quantity       REAL    NOT NULL,
     price_per_unit REAL    NOT NULL,
+    exchange_rate  REAL, -- shekels per dollar on that date; NULL means "not entered yet"
     UNIQUE(holding_id, date)
 );
 
@@ -198,6 +200,7 @@ CREATE TABLE IF NOT EXISTS monthly_update_checks (
     quantity  REAL,
     entry_id  INTEGER,
     replaced  TEXT    NOT NULL DEFAULT '',
+    exchange_rate REAL,
     PRIMARY KEY (update_id, item_type, item_id)
 );
 """
@@ -281,6 +284,9 @@ def _equity_bond_aware_type_label(instrument_type, asset_class):
 # market value for RSU).
 STOCK_HOLDING_TYPES = ["stock", "espp", "rsu"]
 
+# What a holding's price and cost basis are in. Totals are always in shekels.
+STOCK_CURRENCIES = ["ILS", "USD"]
+
 # Flat capital-gains rate applied to gains only (value above cost basis),
 # never to the full value. Approximate — not tax advice.
 STOCK_TAX_RATE = 0.25
@@ -353,10 +359,16 @@ def init_db(db_path=None):
                 pass
         # Migrate old stock_holdings columns
         for col, definition in [
-            ("isin", "TEXT NOT NULL DEFAULT ''"),
+            ("isin",     "TEXT NOT NULL DEFAULT ''"),
+            ("currency", "TEXT NOT NULL DEFAULT 'ILS'"),
         ]:
             try:
                 conn.execute(f"ALTER TABLE stock_holdings ADD COLUMN {col} {definition}")
+            except sqlite3.OperationalError:
+                pass
+        for table in ["stock_values", "monthly_update_checks"]:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN exchange_rate REAL")
             except sqlite3.OperationalError:
                 pass
         # Migrate old fund_holdings columns
@@ -742,29 +754,34 @@ def delete_fund_balance(balance_id, db_path=None):
 # fund_type — the fields (Symbol, Quantity, Cost Basis) and their derived
 # Total/Net Value don't fit the generic Company/Fund Name/Fund # shape.
 
-def _compute_stock_value(quantity, price_per_unit, cost_basis):
-    """(total_value, net_value). net_value is None — a warning state, not a
-    guess — when cost_basis is unknown, since "gain" is undefined without it.
-    Tax applies only to the gain (value above cost basis), never the total."""
-    total_value = round(quantity * price_per_unit, 2)
+def _compute_stock_value(quantity, price_per_unit, cost_basis, currency="ILS", exchange_rate=None):
+    """(total_value, net_value), both in shekels. None is a warning state, not
+    a guess: both are None when a dollar price has no exchange rate, and
+    net_value is None when cost_basis is unknown, since "gain" is undefined
+    without it. Tax applies only to the gain (value above cost basis), never
+    the total."""
+    rate = 1 if currency == "ILS" else exchange_rate
+    if rate is None:
+        return None, None
+    total_value = round(quantity * price_per_unit * rate, 2)
     if cost_basis is None:
         return total_value, None
-    gain = max(0.0, total_value - cost_basis * quantity)
+    gain = max(0.0, total_value - cost_basis * quantity * rate)
     return total_value, round(total_value - STOCK_TAX_RATE * gain, 2)
 
 
 def get_stock_holdings(db_path=None):
     """Active stock holdings with owner name and latest recorded quantity/
-    price/date joined, plus derived total_value/net_value for that latest
-    entry. All four latest_* and derived fields are None for a holding with
+    price/date joined, plus derived total_value/net_value in shekels for that
+    latest entry. latest_needs_rate marks a dollar price without a rate. All four latest_* and derived fields are None for a holding with
     no value entries yet."""
     with _connect(db_path) as conn:
         rows = conn.execute(
             """
             SELECT h.id, h.symbol, h.brokerage_firm, h.holding_type, h.owner_id,
-                   h.cost_basis, h.excluded_from_net_worth, h.isin, m.name AS owner_name,
+                   h.cost_basis, h.excluded_from_net_worth, h.isin, h.currency, m.name AS owner_name,
                    sv.date AS latest_date, sv.quantity AS latest_quantity,
-                   sv.price_per_unit AS latest_price
+                   sv.price_per_unit AS latest_price, sv.exchange_rate AS latest_exchange_rate
             FROM stock_holdings h
             LEFT JOIN household_members m ON m.id = h.owner_id
             LEFT JOIN stock_values sv ON sv.id = (
@@ -779,31 +796,34 @@ def get_stock_holdings(db_path=None):
         d = dict(row)
         if d["latest_quantity"] is not None:
             d["latest_total_value"], d["latest_net_value"] = _compute_stock_value(
-                d["latest_quantity"], d["latest_price"], d["cost_basis"]
+                d["latest_quantity"], d["latest_price"], d["cost_basis"], d["currency"], d["latest_exchange_rate"]
             )
         else:
             d["latest_total_value"], d["latest_net_value"] = None, None
+        d["latest_needs_rate"] = d["latest_quantity"] is not None and d["latest_total_value"] is None
         holdings.append(d)
     return holdings
 
 
 def add_stock_holding(symbol, brokerage_firm="", holding_type="stock", owner_id=None,
-                       cost_basis=None, isin="", db_path=None):
+                       cost_basis=None, isin="", currency="ILS", db_path=None):
     """Add a new stock holding. Returns updated list."""
     if holding_type not in STOCK_HOLDING_TYPES:
         raise ValueError(f'Invalid holding_type "{holding_type}". Must be one of {STOCK_HOLDING_TYPES}.')
+    if currency not in STOCK_CURRENCIES:
+        raise ValueError(f'Invalid currency "{currency}". Must be one of {STOCK_CURRENCIES}.')
     with _connect(db_path) as conn:
         conn.execute(
             "INSERT INTO stock_holdings (symbol, brokerage_firm, holding_type, owner_id, "
-            "cost_basis, isin) VALUES (?, ?, ?, ?, ?, ?)",
-            (symbol, brokerage_firm, holding_type, owner_id, cost_basis, isin),
+            "cost_basis, isin, currency) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (symbol, brokerage_firm, holding_type, owner_id, cost_basis, isin, currency),
         )
     return get_stock_holdings(db_path)
 
 
 STOCK_HOLDING_EDITABLE_FIELDS = {
     "symbol", "brokerage_firm", "holding_type", "owner_id", "cost_basis",
-    "excluded_from_net_worth", "isin",
+    "excluded_from_net_worth", "isin", "currency",
 }
 
 
@@ -817,6 +837,8 @@ def update_stock_holding(holding_id, fields, db_path=None):
         raise ValueError(
             f'Invalid holding_type "{fields["holding_type"]}". Must be one of {STOCK_HOLDING_TYPES}.'
         )
+    if "currency" in fields and fields["currency"] not in STOCK_CURRENCIES:
+        raise ValueError(f'Invalid currency "{fields["currency"]}". Must be one of {STOCK_CURRENCIES}.')
     with _connect(db_path) as conn:
         row = conn.execute("SELECT id FROM stock_holdings WHERE id = ?", (holding_id,)).fetchone()
         if row is None:
@@ -846,38 +868,59 @@ def get_stock_values(holding_id=None, db_path=None):
     with _connect(db_path) as conn:
         if holding_id is None:
             rows = conn.execute(
-                "SELECT id, holding_id, date, quantity, price_per_unit FROM stock_values "
+                "SELECT id, holding_id, date, quantity, price_per_unit, exchange_rate FROM stock_values "
                 "ORDER BY date DESC"
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT id, holding_id, date, quantity, price_per_unit FROM stock_values "
+                "SELECT id, holding_id, date, quantity, price_per_unit, exchange_rate FROM stock_values "
                 "WHERE holding_id = ? ORDER BY date DESC",
                 (holding_id,),
             ).fetchall()
     return [dict(row) for row in rows]
 
 
-def add_stock_value(holding_id, date, quantity, price_per_unit, db_path=None):
+def _stock_exchange_rate(holding, exchange_rate):
+    """The rate to store with a value: required for dollars, never for shekels."""
+    if holding["currency"] == "ILS":
+        return None
+    if exchange_rate is None:
+        raise ValueError(f"{holding['symbol']} is in dollars. Enter the dollar rate.")
+    return exchange_rate
+
+
+def add_stock_value(holding_id, date, quantity, price_per_unit, db_path=None, exchange_rate=None):
     """Add or update a holding's quantity/price for a given date (upsert on
     holding_id+date, same pattern as fund balances)."""
     with _connect(db_path) as conn:
         holding = conn.execute(
-            "SELECT id FROM stock_holdings WHERE id = ?", (holding_id,)
+            "SELECT symbol, currency FROM stock_holdings WHERE id = ?", (holding_id,)
         ).fetchone()
         if holding is None:
             raise ValueError(f"Stock holding {holding_id} not found.")
+        exchange_rate = _stock_exchange_rate(holding, exchange_rate)
         conn.execute(
             """
-            INSERT INTO stock_values (holding_id, date, quantity, price_per_unit)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO stock_values (holding_id, date, quantity, price_per_unit, exchange_rate)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(holding_id, date) DO UPDATE SET
                 quantity = excluded.quantity,
-                price_per_unit = excluded.price_per_unit
+                price_per_unit = excluded.price_per_unit,
+                exchange_rate = excluded.exchange_rate
             """,
-            (holding_id, date, quantity, price_per_unit),
+            (holding_id, date, quantity, price_per_unit, exchange_rate),
         )
     return get_stock_values(holding_id, db_path)
+
+
+def set_stock_value_rate(value_id, exchange_rate, db_path=None):
+    """Set the dollar rate of one value entry. Returns the holding's entries."""
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT holding_id FROM stock_values WHERE id = ?", (value_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"Stock value {value_id} not found.")
+        conn.execute("UPDATE stock_values SET exchange_rate = ? WHERE id = ?", (exchange_rate, value_id))
+    return get_stock_values(row["holding_id"], db_path)
 
 
 def delete_stock_value(value_id, db_path=None):
@@ -1125,6 +1168,11 @@ def get_security_holdings(db_path=None):
     return {"securities": securities, "active_funds": list(active_funds.values())}
 
 
+def _direct_needs_rate(direct):
+    """Symbols counted as zero until their dollar rate is entered."""
+    return [h["symbol"] for h in direct if h["latest_needs_rate"]]
+
+
 def get_all_securities(db_path=None):
     """THE primary Look-Through view: every security the user personally
     holds, fund-derived (indirect) and directly-held combined into one
@@ -1240,6 +1288,7 @@ def get_all_securities(db_path=None):
         "securities": securities,
         "active_funds": indirect_result["active_funds"],
         "unmatched_direct": unmatched_direct,
+        "direct_needs_rate": _direct_needs_rate(direct),
         "total_value": round(grand_total, 2),
     }
 
@@ -1453,6 +1502,7 @@ def get_concentration_rollups(db_path=None):
         # active_funds names/labels the fund_ids, fund_totals/direct_total are
         # each fund's (and direct's) own grand total to divide by.
         "active_funds": all_securities_result["active_funds"],
+        "direct_needs_rate": all_securities_result["direct_needs_rate"],
         "fund_totals": {fid: round(v, 2) for fid, v in fund_totals.items()},
         "direct_total": round(direct_total, 2),
     }
@@ -1498,6 +1548,7 @@ def get_direct_fund_overlap(db_path=None):
     breakdown.sort(key=lambda e: e["direct_value"] + e["indirect_value"], reverse=True)
     return {
         "breakdown": breakdown, "unmatched_direct": unmatched_direct,
+        "direct_needs_rate": _direct_needs_rate(direct),
         "active_funds": indirect_result["active_funds"],
     }
 
@@ -2002,6 +2053,9 @@ def get_net_worth_series(db_path=None):
     within each month (same carry-forward as funds), contributing net value
     when cost basis is known, else total value — a holding is never silently
     dropped from the total just because cost basis hasn't been entered yet.
+    A dollar price without an exchange rate can't be counted: it is skipped
+    like a month without an entry, and its date is listed in the item's
+    `missing_rate_dates` so the UI can say so.
     Months before an item's first data point are None.
 
     Each series item also carries `last_updated` — the date of that item's
@@ -2038,7 +2092,7 @@ def get_net_worth_series(db_path=None):
         ).fetchall()
         stocks = conn.execute(
             """
-            SELECT h.id, h.symbol, h.cost_basis, h.holding_type, m.name AS owner_name
+            SELECT h.id, h.symbol, h.cost_basis, h.holding_type, h.currency, m.name AS owner_name
             FROM stock_holdings h LEFT JOIN household_members m ON m.id = h.owner_id
             WHERE h.is_deleted = 0 AND h.excluded_from_net_worth = 0 ORDER BY h.symbol
             """
@@ -2051,7 +2105,7 @@ def get_net_worth_series(db_path=None):
             "ORDER BY date, id"
         ).fetchall()
         stock_value_rows = conn.execute(
-            "SELECT holding_id, date, quantity, price_per_unit FROM stock_values ORDER BY date"
+            "SELECT holding_id, date, quantity, price_per_unit, exchange_rate FROM stock_values ORDER BY date"
         ).fetchall()
 
     active_funds = {f["id"] for f in funds}
@@ -2127,23 +2181,24 @@ def get_net_worth_series(db_path=None):
     for s in stocks:
         by_month = {}
         last_updated = None
+        missing_rate_dates = []
         for r in stock_value_rows:
             if r["holding_id"] == s["id"]:
-                by_month[r["date"][:7]] = (r["quantity"], r["price_per_unit"])
+                total_value, net_value = _compute_stock_value(
+                    r["quantity"], r["price_per_unit"], s["cost_basis"], s["currency"], r["exchange_rate"])
+                if total_value is None:
+                    missing_rate_dates.append(r["date"])
+                    continue
+                by_month[r["date"][:7]] = net_value if net_value is not None else total_value
                 last_updated = r["date"]
         balances, last = [], None
         for month in months:
             last = by_month.get(month, last)
-            if last is None:
-                balances.append(None)
-            else:
-                quantity, price_per_unit = last
-                total_value, net_value = _compute_stock_value(quantity, price_per_unit, s["cost_basis"])
-                balances.append(net_value if net_value is not None else total_value)
+            balances.append(last)
         series.append({
             "key": f"stock-{s['id']}", "kind": "stock", "name": s["symbol"],
             "fund_type": None, "owner_name": s["owner_name"], "holding_type": s["holding_type"],
-            "balances": balances, "last_updated": last_updated,
+            "balances": balances, "last_updated": last_updated, "missing_rate_dates": missing_rate_dates,
             "data_months": sorted(by_month),
             "last_data_month": max(by_month, default=None),
         })
@@ -2239,10 +2294,12 @@ def _monthly_items(conn, round_):
             "last_value": last["value"] if last else None,
             "last_date": last["date"] if last else None,
             "last_quantity": last.get("quantity") if last else None,
+            "last_rate": last.get("exchange_rate") if last else None,
             "status": check["status"] if check else None,
             "date": check["date"] if check else None,
             "value": check["value"] if check else None,
             "quantity": check["quantity"] if check else None,
+            "exchange_rate": check["exchange_rate"] if check else None,
             **fields,
         }
 
@@ -2301,7 +2358,7 @@ def _monthly_items(conn, round_):
                            group=f["company_name"], owner=f["owner"] or "", detail=f["fund_number"],
                            subtype=f["fund_type"]))
 
-    values = entries("SELECT id, holding_id AS item_id, date, price_per_unit AS value, quantity "
+    values = entries("SELECT id, holding_id AS item_id, date, price_per_unit AS value, quantity, exchange_rate "
                      "FROM stock_values ORDER BY date DESC")
     for h in conn.execute(
         "SELECT h.*, m.name AS owner FROM stock_holdings h LEFT JOIN household_members m ON m.id = h.owner_id "
@@ -2309,7 +2366,7 @@ def _monthly_items(conn, round_):
     ):
         items.append(build("stock", h["id"], "stock", values.get(h["id"], []), name=h["symbol"],
                            group=h["brokerage_firm"], owner=h["owner"] or "", detail="",
-                           subtype=h["holding_type"]))
+                           subtype=h["holding_type"], currency=h["currency"]))
     return items
 
 
@@ -2349,7 +2406,8 @@ def _revert_monthly_check(conn, round_id, item_type, item_id):
         table, _, value_col = _MONTHLY_ENTRY_TABLES[item_type]
         entry = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (check["entry_id"],)).fetchone()
         ours = entry is not None and entry["date"] == check["date"] and entry[value_col] == check["value"] and (
-            item_type != "stock" or entry["quantity"] == check["quantity"])
+            item_type != "stock" or (entry["quantity"], entry["exchange_rate"])
+            == (check["quantity"], check["exchange_rate"]))
         if ours and check["replaced"]:
             old = json.loads(check["replaced"])
             columns = {value_col: old["value"], **{k: v for k, v in old.items() if k != "value"}}
@@ -2363,7 +2421,7 @@ def _revert_monthly_check(conn, round_id, item_type, item_id):
         "DELETE FROM monthly_update_checks WHERE update_id = ? AND item_type = ? AND item_id = ?", key)
 
 
-def save_monthly_value(round_id, item_type, item_id, date, value, quantity=None, db_path=None):
+def save_monthly_value(round_id, item_type, item_id, date, value, quantity=None, exchange_rate=None, db_path=None):
     """Save one typed value and mark its item as checked. Saving an item again
     corrects the first save instead of adding another entry. Returns the item."""
     datetime.strptime(date, "%Y-%m-%d")
@@ -2374,6 +2432,11 @@ def save_monthly_value(round_id, item_type, item_id, date, value, quantity=None,
             raise ValueError("This item is updated by importing a file.")
         if kind == "stock" and not quantity:
             raise ValueError("A stock needs a quantity.")
+        if kind == "stock":
+            exchange_rate = _stock_exchange_rate(conn.execute(
+                "SELECT symbol, currency FROM stock_holdings WHERE id = ?", (item_id,)).fetchone(), exchange_rate)
+        else:
+            quantity = exchange_rate = None
         _revert_monthly_check(conn, round_id, item_type, item_id)
 
         table, owner_col, value_col = _MONTHLY_ENTRY_TABLES[item_type]
@@ -2390,6 +2453,7 @@ def save_monthly_value(round_id, item_type, item_id, date, value, quantity=None,
         new = {value_col: value}
         if item_type == "stock":
             new["quantity"] = quantity
+            new["exchange_rate"] = exchange_rate
         if item_type == "bank":
             new["imported_at"] = now
         replaced = ""
@@ -2409,9 +2473,9 @@ def save_monthly_value(round_id, item_type, item_id, date, value, quantity=None,
             entry_id = conn.execute(f"SELECT MAX(id) FROM {table} WHERE {owner_col} = ?", (item_id,)).fetchone()[0]
         conn.execute(
             "INSERT INTO monthly_update_checks "
-            "(update_id, item_type, item_id, status, date, value, quantity, entry_id, replaced) "
-            "VALUES (?, ?, ?, 'saved', ?, ?, ?, ?, ?)",
-            (round_id, item_type, item_id, date, value, quantity if item_type == "stock" else None, entry_id, replaced),
+            "(update_id, item_type, item_id, status, date, value, quantity, exchange_rate, entry_id, replaced) "
+            "VALUES (?, ?, ?, 'saved', ?, ?, ?, ?, ?, ?)",
+            (round_id, item_type, item_id, date, value, quantity, exchange_rate, entry_id, replaced),
         )
         return _monthly_item(conn, item_type, item_id)
 

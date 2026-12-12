@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent / "tools"))
 from utils import load_category_rules, save_category_rules
 
 import db
+import market_data
 
 app = Flask(__name__, static_folder='.', static_url_path='')
 
@@ -450,10 +451,11 @@ def create_stock_holding():
     owner_id = data.get('owner_id')
     cost_basis = data.get('cost_basis')
     isin = (data.get('isin') or '').strip().upper()
+    currency = data.get('currency', 'ILS')
     if not symbol:
         return jsonify({'error': 'symbol is required'}), 400
     try:
-        updated = db.add_stock_holding(symbol, brokerage_firm, holding_type, owner_id, cost_basis, isin)
+        updated = db.add_stock_holding(symbol, brokerage_firm, holding_type, owner_id, cost_basis, isin, currency)
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     return jsonify({'holdings': updated}), 201
@@ -480,6 +482,8 @@ def patch_stock_holding(holding_id):
         fields['cost_basis'] = data['cost_basis']
     if 'isin' in data:
         fields['isin'] = (data.get('isin') or '').strip().upper()
+    if 'currency' in data:
+        fields['currency'] = data['currency']
     if 'excluded_from_net_worth' in data:
         fields['excluded_from_net_worth'] = 1 if data['excluded_from_net_worth'] else 0
     try:
@@ -511,11 +515,25 @@ def create_stock_value(holding_id):
     price_per_unit = data.get('price_per_unit')
     if not date or quantity is None or price_per_unit is None:
         return jsonify({'error': 'date, quantity, and price_per_unit are required'}), 400
+    rate = data.get('exchange_rate')
+    if rate is not None and not _is_rate(rate):
+        return jsonify({'error': 'exchange_rate must be a number above zero'}), 400
     try:
-        updated = db.add_stock_value(holding_id, date, quantity, price_per_unit)
+        updated = db.add_stock_value(holding_id, date, quantity, price_per_unit, exchange_rate=rate)
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     return jsonify({'values': updated}), 201
+
+
+@app.route('/api/stock-values/<int:value_id>', methods=['PATCH'])
+def patch_stock_value(value_id):
+    rate = (request.get_json() or {}).get('exchange_rate')
+    if not _is_rate(rate):
+        return jsonify({'error': 'exchange_rate must be a number above zero'}), 400
+    try:
+        return jsonify({'values': db.set_stock_value_rate(value_id, rate)})
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
 
 
 @app.route('/api/stock-values/<int:value_id>', methods=['DELETE'])
@@ -525,6 +543,31 @@ def remove_stock_value(value_id):
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     return jsonify({'values': updated})
+
+
+# --- Online prices and rates ---
+# These only look up and suggest. Saving goes through the routes above.
+
+def _lookup(find):
+    try:
+        date = datetime.strptime(request.args.get('date', ''), '%Y-%m-%d').strftime('%Y-%m-%d')
+    except ValueError:
+        return jsonify({'error': 'date must be a valid date'}), 400
+    try:
+        return jsonify(find(date))
+    except market_data.LookupFailed as e:
+        return jsonify({'error': str(e)}), 502
+
+
+@app.route('/api/exchange-rate')
+def lookup_exchange_rate():
+    return _lookup(market_data.usd_rate)
+
+
+@app.route('/api/stock-price')
+def lookup_stock_price():
+    symbol = request.args.get('symbol', '').strip().upper()
+    return _lookup(lambda date: market_data.usd_stock_price(symbol, date))
 
 
 # --- Look-Through Holdings ---
@@ -921,6 +964,10 @@ def _is_amount(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _is_rate(value):
+    return _is_amount(value) and value > 0
+
+
 @app.route('/api/monthly-update/<int:round_id>/items/<item_type>/<int:item_id>', methods=['PUT'])
 def check_monthly_item(round_id, item_type, item_id):
     """Save a typed value, or {"no_newer_value": true} to check without one."""
@@ -934,6 +981,9 @@ def check_monthly_item(round_id, item_type, item_id):
             return jsonify({'error': 'value must be a number'}), 400
         if quantity is not None and (not _is_amount(quantity) or quantity <= 0):
             return jsonify({'error': 'quantity must be a number above zero'}), 400
+        rate = data.get('exchange_rate')
+        if rate is not None and not _is_rate(rate):
+            return jsonify({'error': 'exchange_rate must be a number above zero'}), 400
         try:
             date = datetime.strptime(date or '', '%Y-%m-%d').strftime('%Y-%m-%d')
         except (TypeError, ValueError):
@@ -948,7 +998,7 @@ def check_monthly_item(round_id, item_type, item_id):
                 _create_backup()
             except Exception:
                 pass
-        return jsonify(db.save_monthly_value(round_id, item_type, item_id, date, value, quantity))
+        return jsonify(db.save_monthly_value(round_id, item_type, item_id, date, value, quantity, exchange_rate=rate))
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
 

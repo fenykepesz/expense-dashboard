@@ -271,6 +271,13 @@ function renderNetWorth() {
     const endIdx = netWorthData.months.indexOf(newestDataMonth);
     const months = endIdx === -1 ? netWorthData.months : netWorthData.months.slice(0, endIdx + 1);
 
+    const noRate = selected.filter(s => (s.missing_rate_dates || []).length);
+    const warning = document.getElementById('netWorthRateWarning');
+    warning.classList.toggle('hidden', !noRate.length);
+    warning.textContent = noRate.length ? `⚠ Not counted, because the dollar rate is missing: ${
+        noRate.map(s => `${s.name} (${s.missing_rate_dates.join(', ')})`).join('; ')
+    }. Add the rate under Long-Term Funds, in Record a Stock Value.` : '';
+
     renderNetWorthCards(selected, months);
     renderNetWorthChart(selected, months);
     renderNetWorthTable(selected, months);

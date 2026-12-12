@@ -10,6 +10,8 @@ let stocksSortCol = 'symbol';
 let stocksSortDir = 1;
 
 const STOCK_HOLDING_TYPE_LABELS = { stock: 'Stock', espp: 'ESPP', rsu: 'RSU' };
+const STOCK_CURRENCY_LABELS = { ILS: '₪ Shekel', USD: '$ Dollar' };
+const STOCK_NEEDS_RATE = '<span class="stock-warn" title="The latest value has no dollar rate, so it is not counted in Net Worth. Add it in Record a Stock Value, below.">⚠ Needs dollar rate</span>';
 
 async function loadStocksPanel() {
     const [holdingsResp, membersResp] = await Promise.all([
@@ -78,7 +80,7 @@ function renderStocksList() {
     const wrap = document.getElementById('stocksTableWrap');
     let bodyHtml;
     if (!currentStockHoldings.length) {
-        bodyHtml = '<tr><td colspan="13" class="no-data">No stock holdings yet — add one above.</td></tr>';
+        bodyHtml = '<tr><td colspan="14" class="no-data">No stock holdings yet — add one above.</td></tr>';
     } else {
         bodyHtml = sortStocks(currentStockHoldings).map(renderStockRow).join('');
     }
@@ -94,6 +96,7 @@ function renderStocksList() {
                 ${stocksTh('latest_net_value', 'Net Value')}
                 ${stocksTh('holding_type', 'Type')}
                 ${stocksTh('owner_name', 'Owner')}
+                ${stocksTh('currency', 'Currency')}
                 ${stocksTh('cost_basis', 'Cost Basis')}
                 ${stocksTh('isin', 'ISIN')}
                 ${stocksTh('excluded_from_net_worth', 'Net Worth')}
@@ -107,9 +110,13 @@ function renderStocksList() {
 function renderStockRow(h) {
     const hasLatest = h.latest_quantity !== null && h.latest_quantity !== undefined;
     let netValueCell = '—';
-    if (hasLatest) {
+    let totalValueCell = '—';
+    if (h.latest_needs_rate) {
+        netValueCell = totalValueCell = STOCK_NEEDS_RATE;
+    } else if (hasLatest) {
+        totalValueCell = formatMoney(h.latest_total_value);
         netValueCell = h.latest_net_value !== null
-            ? formatCurrency(h.latest_net_value)
+            ? formatMoney(h.latest_net_value)
             : '<span class="stock-warn" title="Cost basis needed to estimate tax — Net Value will not guess">⚠ Needs cost basis</span>';
     }
     return `
@@ -118,11 +125,13 @@ function renderStockRow(h) {
             <td><input type="text" class="tx-note-input" value="${escapeHtml(h.symbol)}" placeholder="Symbol…" onblur="saveStockTextField(${h.id}, 'symbol', this)" onkeydown="if(event.key==='Enter')this.blur()"></td>
             <td class="amount-cell">${hasLatest ? formatCurrency(h.latest_quantity) : '—'}</td>
             <td>${hasLatest ? escapeHtml(h.latest_date) : '—'}</td>
-            <td class="amount-cell">${hasLatest ? formatCurrency(h.latest_price) : '—'}</td>
-            <td class="amount-cell">${hasLatest ? formatCurrency(h.latest_total_value) : '—'}</td>
+            <td class="amount-cell">${hasLatest ? formatMoney(h.latest_price, h.currency) : '—'}</td>
+            <td class="amount-cell">${totalValueCell}</td>
             <td class="amount-cell">${netValueCell}</td>
             <td><select class="tx-cat-select" onchange="updateStockField(${h.id}, 'holding_type', this.value)">${stockTypeOptions(h.holding_type)}</select></td>
             <td><select class="tx-cat-select" onchange="updateStockField(${h.id}, 'owner_id', this.value || null)">${stockOwnerOptions(h.owner_id)}</select></td>
+            <td><select class="tx-cat-select" onchange="updateStockCurrency(${h.id}, this)">${Object.entries(STOCK_CURRENCY_LABELS)
+                .map(([val, label]) => `<option value="${val}"${h.currency === val ? ' selected' : ''}>${label}</option>`).join('')}</select></td>
             <td><input type="number" step="0.01" class="tx-note-input" style="width:100px;" value="${h.cost_basis !== null && h.cost_basis !== undefined ? h.cost_basis : ''}" placeholder="Not set" onblur="saveStockCostBasis(${h.id}, this)" onkeydown="if(event.key==='Enter')this.blur()"></td>
             <td><input type="text" class="tx-note-input" style="width:110px;" value="${escapeHtml(h.isin || '')}" placeholder="ISIN…" onblur="saveStockTextField(${h.id}, 'isin', this)" onkeydown="if(event.key==='Enter')this.blur()" title="Set this to include this direct holding in the Look-Through Direct + Indirect merge."></td>
             <td>${h.excluded_from_net_worth
@@ -149,6 +158,18 @@ async function updateStockField(id, field, value) {
     if (!resp.ok) { alert(result.error || 'Failed to update stock holding'); renderStocksList(); return; }
     currentStockHoldings = result.holdings;
     renderStocksList();
+}
+
+// Changing the currency relabels what was typed before; it converts nothing.
+async function updateStockCurrency(id, select) {
+    const holding = currentStockHoldings.find(h => h.id === id);
+    const word = select.value === 'USD' ? 'dollars' : 'shekels';
+    if (!confirm(`Read ${holding.symbol}'s saved prices and cost basis as ${word}?\n\nThe numbers stay as they are. Any that were typed in the other currency need correcting by hand.`)) {
+        select.value = holding.currency;
+        return;
+    }
+    await updateStockField(id, 'currency', select.value);
+    if (selectedStockHoldingId === id) onStockValueHoldingChange();
 }
 
 // Text fields: save on blur only if changed, without a full re-render —
@@ -229,13 +250,14 @@ async function addNewStockHolding() {
     const ownerId = document.getElementById('newStockOwnerInput').value || null;
     const costBasisRaw = document.getElementById('newStockCostBasisInput').value.trim();
     const costBasis = costBasisRaw === '' ? null : parseFloat(costBasisRaw);
+    const currency = document.getElementById('newStockCurrencyInput').value;
     if (!symbol) { alert('Symbol is required'); return; }
     const resp = await fetch('/api/stock-holdings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             symbol, brokerage_firm: brokerageFirm, holding_type: holdingType,
-            owner_id: ownerId, cost_basis: costBasis,
+            owner_id: ownerId, cost_basis: costBasis, currency,
         }),
     });
     const result = await resp.json();
@@ -265,6 +287,7 @@ function onStockValueHoldingChange() {
     const holdingId = select.value ? parseInt(select.value, 10) : null;
     selectedStockHoldingId = holdingId;
     const qtyInput = document.getElementById('newStockValueQuantity');
+    suggestStockValueRate();
     if (!holdingId) {
         renderStockValuesTable([]);
         return;
@@ -278,6 +301,53 @@ function onStockValueHoldingChange() {
     loadStockValuesFor(holdingId);
 }
 
+const isDollarStock = id => (currentStockHoldings.find(h => h.id === id) || {}).currency === 'USD';
+
+async function fetchDollarRate(date) {
+    const resp = await fetch(`/api/exchange-rate?date=${date}`).catch(() => null);
+    return resp && resp.ok ? resp.json() : null;
+}
+
+// Fills in the Bank of Israel rate for the chosen date. The user can change it.
+async function suggestStockValueRate() {
+    const input = document.getElementById('newStockValueRate');
+    const dateInput = document.getElementById('newStockValueDate');
+    const date = dateInput.value;
+    const dollars = isDollarStock(selectedStockHoldingId);
+    input.classList.toggle('hidden', !dollars);
+    input.value = '';
+    if (!dollars || date < '2000') return;
+    const result = await fetchDollarRate(date);
+    if (result && input.value === '' && dateInput.value === date) input.value = result.rate;
+}
+
+async function saveStockValueRate(valueId, rate) {
+    if (!(rate > 0)) {
+        alert('The dollar rate must be a number above zero');
+        loadStockValuesFor(selectedStockHoldingId);
+        return;
+    }
+    const resp = await fetch(`/api/stock-values/${valueId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ exchange_rate: rate }),
+    });
+    const result = await resp.json();
+    if (!resp.ok) { alert(result.error || 'Failed to save the dollar rate'); return; }
+    renderStockValuesTable(result.values);
+    await refreshStockHoldings();
+}
+
+// Entries saved before the holding was in dollars have no rate: offer the
+// Bank of Israel's, for the user to accept.
+async function offerStockValueRates(values) {
+    for (const v of values.filter(v => !v.exchange_rate)) {
+        const result = await fetchDollarRate(v.date);
+        const slot = document.getElementById(`stockRateOffer${v.id}`);
+        if (slot && result) slot.innerHTML = `<button class="btn btn-ghost" style="font-size:0.85em;padding:4px 10px;" title="Bank of Israel, ${escapeHtml(result.date)}" onclick="saveStockValueRate(${v.id}, ${Number(result.rate)})">Use ${Number(result.rate)}</button>`;
+    }
+}
+
 async function loadStockValuesFor(holdingId) {
     const resp = await fetch(`/api/stock-holdings/${holdingId}/values`);
     const values = await resp.json();
@@ -287,17 +357,21 @@ async function loadStockValuesFor(holdingId) {
 function renderStockValuesTable(values) {
     const body = document.getElementById('stockValuesBody');
     if (!values.length) {
-        body.innerHTML = '<tr><td colspan="4" class="no-data">Select a holding above to see its value history.</td></tr>';
+        body.innerHTML = '<tr><td colspan="5" class="no-data">Select a holding above to see its value history.</td></tr>';
         return;
     }
+    const dollars = isDollarStock(values[0].holding_id);
     body.innerHTML = values.map(v => `
         <tr>
             <td>${escapeHtml(v.date)}</td>
             <td class="amount-cell">${formatCurrency(v.quantity)}</td>
-            <td class="amount-cell">${formatCurrency(v.price_per_unit)}</td>
+            <td class="amount-cell">${formatMoney(v.price_per_unit, dollars ? 'USD' : 'ILS')}</td>
+            <td>${!dollars ? '—' : `<input type="number" step="any" class="tx-note-input" style="width:90px;" value="${v.exchange_rate || ''}" placeholder="Missing" aria-label="Dollar rate, ${escapeHtml(v.date)}" onchange="saveStockValueRate(${v.id}, parseFloat(this.value))">
+                ${v.exchange_rate ? '' : `<span class="stock-warn" title="Not counted in Net Worth until it has a dollar rate">⚠</span> <span id="stockRateOffer${v.id}"></span>`}`}</td>
             <td><button class="btn-excl btn-delete" onclick="deleteStockValueEntry(${v.id})" title="Delete">🗑</button></td>
         </tr>
     `).join('');
+    if (dollars) offerStockValueRates(values);
 }
 
 async function addStockValueEntry() {
@@ -307,16 +381,19 @@ async function addStockValueEntry() {
     const quantity = document.getElementById('newStockValueQuantity').value;
     const price = document.getElementById('newStockValuePrice').value;
     if (!holdingId) { alert('Select a holding first'); return; }
+    const rate = document.getElementById('newStockValueRate').value;
     if (!date || quantity === '' || price === '') { alert('Date, quantity, and price are required'); return; }
+    if (isDollarStock(Number(holdingId)) && !(rate > 0)) { alert('This stock is in dollars. Enter the dollar rate too.'); return; }
     const resp = await fetch(`/api/stock-holdings/${holdingId}/values`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date, quantity: parseFloat(quantity), price_per_unit: parseFloat(price) }),
+        body: JSON.stringify({ date, quantity: parseFloat(quantity), price_per_unit: parseFloat(price), exchange_rate: parseFloat(rate) || undefined }),
     });
     const result = await resp.json();
     if (!resp.ok) { alert(result.error || 'Failed to add value entry'); return; }
     document.getElementById('newStockValueDate').value = '';
     document.getElementById('newStockValuePrice').value = '';
+    document.getElementById('newStockValueRate').value = '';
     renderStockValuesTable(result.values);
     await refreshStockHoldings();
 }

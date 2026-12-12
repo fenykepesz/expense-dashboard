@@ -57,7 +57,8 @@ Every file import has two steps: a preview route that parses and writes nothing,
 | Bank files | `/api/bank-import` | Several files at once. `db.match_bank_account()` finds the account from the number in the file, by whole number only; otherwise the user chooses. Confirm saves all files or none |
 | Bank balance only | `POST /api/bank-accounts/<id>/transactions` with `new_balance` | Stored as a zero-amount row with `balance_after` |
 | Fund balance | `POST /api/funds/<id>/balances` | Same fund and date overwrites the entry |
-| Stock value | `POST /api/stock-holdings/<id>/values` | Quantity and unit price; same holding and date overwrites |
+| Stock value | `POST /api/stock-holdings/<id>/values` | Quantity and unit price, plus `exchange_rate` for a dollar holding; same holding and date overwrites |
+| Online suggestion | `GET /api/exchange-rate`, `GET /api/stock-price` | Looks up and returns; saves nothing |
 | Monthly Update value | `PUT /api/monthly-update/<round>/items/<type>/<id>` | Autosaved. Writes an ordinary fund balance, stock value or bank balance row; saving again corrects it, `DELETE` undoes it |
 | Look-Through filing | `/api/lookthrough/import` | Same institution and quarter replaces the old filing |
 
@@ -75,7 +76,8 @@ Bank Leumi `.xls` exports are really HTML files. Since December 2026 the bank ac
 - **Net worth:** uses the last entry in each month and carries it forward. `data_months` lists the months with a real entry.
 - **Three separate exclude flags:** `excluded` (one transaction), `excluded_from_net_worth` (a whole item) and `excluded_from_cash_flow` (a bank account hidden from cash-flow views but still in net worth).
 - **Stock tax:** calculated only in `db._compute_stock_value()`. An empty cost basis means unknown, not zero, and the UI shows a warning instead of a guess.
-- **Currency:** stored amounts have no currency field and are treated as shekels.
+- **Currency:** all stored amounts are shekels, except `price_per_unit` and `cost_basis` of a stock holding whose `currency` is `USD`. Each of its `stock_values` rows keeps its own `exchange_rate`. Without one the value is `None` and left out, with a warning (`latest_needs_rate`, `missing_rate_dates`, `direct_needs_rate`); never fill it in unasked.
+- **Online lookups:** only `tools/market_data.py` uses the internet (Bank of Israel rate, Yahoo price). It sends a date and a symbol, nothing else, and only suggests values. Tests replace `market_data._get`.
 - **Adding an editable bank account field:** update both `BANK_ACCOUNT_EDITABLE_FIELDS` in `db.py` and `patch_bank_account` in `app.py`, and add a test.
 
 ## Conventions

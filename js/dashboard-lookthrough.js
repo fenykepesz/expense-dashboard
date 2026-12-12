@@ -389,6 +389,11 @@ function renderLookthroughViewFromCache() {
     } else if (lookthroughView === 'merged') {
         body.innerHTML = renderDirectBreakdownView(data);
     }
+    const noRate = data.direct_needs_rate || [];
+    if (noRate.length) {
+        body.insertAdjacentHTML('afterbegin', `<p class="stock-warn" style="margin:0 0 12px;">⚠ Not counted, because the dollar rate is missing: ${escapeHtml([...new Set(noRate)].join(', '))}.
+            Add the rate under Long-Term Funds, in Record a Stock Value.</p>`);
+    }
 }
 
 function renderSecuritiesTable(data, { showOverlapCols = false } = {}) {
