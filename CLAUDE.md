@@ -1,9 +1,20 @@
 # Expense Dashboard: project guide
 
 Local-first household finance dashboard for one household. It covers credit cards, bank accounts, long-term funds, stocks and net worth.
-User-facing features are described in `README.md`. The history and reasoning behind each change are in `IDEAS.md`.
+User-facing features are described in `README.md`.
 
-**This repository is public.** Never put real account numbers, policy or fund numbers, names, balances or merchant data in code, comments, tests, docs or commit messages. Use made-up values.
+## First principle: no personal data
+
+**No personal data goes in the source code or in any other document that will be copied.** This repository is public, and its history can't be taken back. The rule also applies to the private notes repository.
+
+- This covers names, account, policy, fund and card numbers (including the last four digits), real balances and amounts, and shops, employers or payees.
+- It applies to code, comments, tests, docs, screenshots and commit messages. Use made-up values, and describe a check on real data without its figures.
+- Real data stays in `expenses.db`, `backups/` and the bank files, which are all git-ignored.
+- Check every change for real values before committing.
+
+## Ideas and notes
+
+The roadmap, the reasoning behind past changes (`IDEAS.md`) and Claude's notes (`memory/`) are in the private `expense-dashboard-notes` repository, cloned next to this one at `../expense-dashboard-notes`. After changing Claude's memory, copy the files to its `memory/` folder, then commit and push there.
 
 ## Run and test
 
@@ -72,7 +83,7 @@ Bank Leumi `.xls` exports are really HTML files. Since December 2026 the bank ac
 - Tables are edited directly in the cell. Small focused updates use the `.modal-overlay` pattern.
 - Escape all rendered data with `escapeHtml()`. Hebrew text is common.
 - Keep charts to `CHART_PALETTE` in `js/shared.js`, and check both light and dark themes.
-- For a release, update the version in `tools/utils.py` and the badge in `index.html`, and add an entry to `IDEAS.md`. Commit style: `feat: summary (v1.39.0)`.
+- For a release, update the version in `tools/utils.py` and the badge in `index.html`, and add an entry to `IDEAS.md` in the notes repository. Commit style: `feat: summary (v1.39.0)`.
 
 ## Product preferences
 

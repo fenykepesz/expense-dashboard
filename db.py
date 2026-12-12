@@ -190,7 +190,7 @@ FEE_BASIS_OPTIONS = ["deposits", "earnings", "total"]
 
 # Kept granular (tradable/non-tradable variants stay distinct) rather than
 # collapsed, matching the look-through feature's "full precision, no cutoffs"
-# design — see IDEAS.md.
+# design.
 INSTRUMENT_TYPES = [
     "cash", "govt_bond", "corp_bond", "equity_traded", "equity_nontraded",
     "etf", "mutual_fund", "warrant", "option", "future", "structured_product",
@@ -254,7 +254,7 @@ def _equity_bond_aware_type_label(instrument_type, asset_class):
 
 # Label only — never branches the tax math. Cost basis already captures what
 # differs between them (purchase price for stock/ESPP, vesting-date fair
-# market value for RSU); see the "Stock/brokerage holdings" IDEAS.md entry.
+# market value for RSU).
 STOCK_HOLDING_TYPES = ["stock", "espp", "rsu"]
 
 # Flat capital-gains rate applied to gains only (value above cost basis),
