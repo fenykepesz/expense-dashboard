@@ -70,6 +70,22 @@ def test_get_bank_accounts_current_balance_matches_new_balance_entry(tmp_db):
     assert accounts[0]["current_balance"] == 12345.67
 
 
+@pytest.mark.parametrize("last_row, expected", [
+    ({"amount": -40000, "balance_after": 10000.0}, 10000.0),  # imported: the bank's balance counts
+    ({"amount": -40000}, 50000.0),                            # manual: excluded means ignored
+])
+def test_excluded_latest_row_gives_same_balance_everywhere(tmp_db, last_row, expected):
+    account_id = db.add_bank_account("Checking", db_path=tmp_db)[0]["id"]
+    db.insert_bank_transactions([
+        {"date": "2026-09-01", "description": "Opening", "amount": 50000, "type": "income", "balance_after": 50000.0},
+        {"date": "2026-09-02", "description": "Buy fund", "type": "expense", **last_row},
+    ], account_id, db_path=tmp_db)
+    buy_id = next(t["id"] for t in db.get_bank_transactions(account_id, tmp_db) if t["description"] == "Buy fund")
+    db.set_bank_transaction_excluded(buy_id, True, tmp_db)
+    assert db.get_bank_accounts(tmp_db)[0]["current_balance"] == expected
+    assert db.get_net_worth_series(tmp_db)["series"][0]["balances"][-1] == expected
+
+
 def test_get_bank_accounts_current_balance_matches_net_worth_series(tmp_db):
     """These must never disagree — both are computed with the same walk."""
     account_id = db.add_bank_account("Checking", db_path=tmp_db)[0]["id"]

@@ -1628,6 +1628,20 @@ def filter_new_transactions(transactions, db_path=None):
 
 # ── Bank accounts ─────────────────────────────────────────────────────────────
 
+def _next_bank_balance(running, row):
+    """An account's balance after `row` (amount, balance_after, excluded),
+    or None if the row says nothing about the balance.
+
+    The bank's own balance_after always wins, even on an excluded row:
+    excluding hides a transaction from cash flow, but the money still moved.
+    Only an excluded manual row, with no bank balance to trust, gives None.
+    Used for both the account list and Net Worth so they can't disagree.
+    """
+    if row["balance_after"] is not None:
+        return row["balance_after"]
+    return None if row["excluded"] else running + row["amount"]
+
+
 def get_bank_accounts(db_path=None):
     """Return active (non-deleted) bank accounts, with owner name joined.
 
@@ -1643,11 +1657,8 @@ def get_bank_accounts(db_path=None):
     pills and the Bank Accounts transaction panel — computed once, here, so
     both places can never disagree with each other.
 
-    `current_balance` is computed with the exact same walk `get_net_worth_series`
-    uses (excluded transactions don't move it, a balance_after row anchors
-    it, everything else adds its signed amount) — deliberately, so this
-    number can never quietly drift from what Net Worth shows for the same
-    account.
+    `current_balance` uses the same rule as `get_net_worth_series`, see
+    _next_bank_balance.
     """
     with _connect(db_path) as conn:
         rows = conn.execute(
@@ -1669,15 +1680,15 @@ def get_bank_accounts(db_path=None):
         accounts = [dict(row) for row in rows]
 
         txn_rows = conn.execute(
-            "SELECT account_id, amount, balance_after FROM bank_transactions "
-            "WHERE excluded = 0 ORDER BY date, id"
+            "SELECT account_id, amount, balance_after, excluded FROM bank_transactions "
+            "ORDER BY date, id"
         ).fetchall()
 
     running_by_account = {}
     for r in txn_rows:
-        running = running_by_account.get(r["account_id"], 0.0)
-        running = r["balance_after"] if r["balance_after"] is not None else running + r["amount"]
-        running_by_account[r["account_id"]] = running
+        balance = _next_bank_balance(running_by_account.get(r["account_id"], 0.0), r)
+        if balance is not None:
+            running_by_account[r["account_id"]] = balance
 
     for a in accounts:
         a["current_balance"] = (
@@ -2064,18 +2075,10 @@ def get_net_worth_series(db_path=None):
         running = 0.0
         for r in bank_rows:
             if r["account_id"] == a["id"]:
-                # Excluding a row keeps it out of cash flow, but an imported
-                # row's balance_after is still the bank's real balance — the
-                # money did leave. Skipping it left an account at its
-                # pre-purchase balance after two excluded transfers into
-                # funds, counting that money twice. Only an excluded manual
-                # row (no bank balance to trust) is skipped.
-                if r["balance_after"] is not None:
-                    running = r["balance_after"]
-                elif not r["excluded"]:
-                    running += r["amount"]
-                else:
+                balance = _next_bank_balance(running, r)
+                if balance is None:
                     continue
+                running = balance
                 month_end[r["date"][:7]] = round(running, 2)
         balances, last = [], None
         for month in months:

@@ -67,7 +67,7 @@ Bank Leumi `.xls` exports are really HTML files. Since December 2026 the bank ac
 - **Duplicates, bank:** same account, date, reference and amount.
 - **Card dates:** `date` is aligned to the billing month. `transaction_date` is the real purchase date.
 - **Bank amounts:** income is positive and expenses are negative. The server sets the sign for manual entries.
-- **Bank balance:** `balance_after` is the bank's real balance and overrides the running sum, even on excluded rows. Excluded rows without it are skipped. `get_bank_accounts()` and `get_net_worth_series()` each calculate this, so keep them in step.
+- **Bank balance:** `balance_after` is the bank's real balance and overrides the running sum, even on excluded rows. Excluded rows without it are skipped. The rule is in `_next_bank_balance()`, shared by `get_bank_accounts()` and `get_net_worth_series()`.
 - **Net worth:** uses the last entry in each month and carries it forward. `data_months` lists the months with a real entry.
 - **Three separate exclude flags:** `excluded` (one transaction), `excluded_from_net_worth` (a whole item) and `excluded_from_cash_flow` (a bank account hidden from cash-flow views but still in net worth).
 - **Stock tax:** calculated only in `db._compute_stock_value()`. An empty cost basis means unknown, not zero, and the UI shows a warning instead of a guess.
