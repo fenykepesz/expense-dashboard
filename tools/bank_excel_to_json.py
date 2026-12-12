@@ -1,8 +1,11 @@
 """
 Excel to JSON Converter for Bank Leumi checking-account exports.
 
-Like the credit card export, the ".xls" file is actually an HTML document.
-The transactions live in a <table class="xlTable">:
+Two formats are supported, told apart by the file's content, not its name:
+
+1. Since December 2026: a real .xlsx workbook (see _read_xlsx_rows).
+2. Before that: an ".xls" that, like the credit card export, is actually an
+   HTML document. The transactions live in a <table class="xlTable">:
 
     row 1:  title 'תנועות בחשבון'
     row 2:  headers: תאריך | תאריך ערך | תיאור | אסמכתא | בחובה | בזכות | היתרה בש"ח | הערה
@@ -24,7 +27,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -39,6 +42,23 @@ HEADER_FIRST_CELL = 'תאריך'
 SUMMARY_KEYWORDS = ["סה\"כ", "סה״כ", "סך הכל", "total"]
 
 ACCOUNT_NUMBER_RE = re.compile(r'(\d{2,4}-\d{4,6}/\d{2})')
+# The .xlsx export prints the same account with a 3-digit prefix, a
+# zero-padded number and the slash elsewhere: 123-45678/90 → 123-330045/67890
+XLSX_ACCOUNT_NUMBER_RE = re.compile(r'(\d{2,4})-\d{3}(\d{3})/(\d{3})(\d{2})(?!\d)')
+
+# .xlsx header text → column, including the older spellings
+XLSX_HEADERS = {
+    'תאריך': COL_DATE,
+    'תאריך ערך': COL_VALUE_DATE,
+    'תיאור': COL_DESC,
+    'אסמכתה': COL_REF, 'אסמכתא': COL_REF,
+    'חובה': COL_DEBIT, 'בחובה': COL_DEBIT,
+    'זכות': COL_CREDIT, 'בזכות': COL_CREDIT,
+    'יתרה בש"ח': COL_BALANCE, 'היתרה בש"ח': COL_BALANCE,
+    'הערה': COL_NOTE,
+}
+XLSX_EXTRA_INFO_HEADER = 'מידע נוסף'
+XLSX_REQUIRED_COLUMNS = {COL_DATE, COL_DESC, COL_DEBIT, COL_CREDIT, COL_BALANCE}
 
 
 class BankLeumiAccountParser(HTMLParser):
@@ -105,26 +125,82 @@ def parse_bank_date(raw):
         return None
 
 
+def _cell_text(value):
+    """An .xlsx cell as the text the HTML export would have shown."""
+    if value is None:
+        return ""
+    if isinstance(value, (datetime, date)):
+        return value.strftime("%d/%m/%Y")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return re.sub(r'[\u200e\u200f]', '', str(value)).strip()
+
+
+def _read_html_rows(file_path):
+    """(rows, account_number) from the older HTML-in-.xls export."""
+    with open(file_path, 'r', encoding='utf-8') as f:
+        content = f.read()
+    parser = BankLeumiAccountParser()
+    parser.feed(content)
+    match = ACCOUNT_NUMBER_RE.search(" ".join(parser.full_text))
+    return parser.rows, match.group(1) if match else ""
+
+
+def _read_xlsx_rows(file_path):
+    """(rows, account_number) from the .xlsx export, with each row in the
+    same column order as the HTML one.
+
+    Columns are found by header text, not position. The extra-info column
+    (transfer counterparty and purpose) goes into the note.
+    """
+    import openpyxl
+
+    # Opened as a stream: openpyxl rejects a path ending in .xls, which is
+    # what the app's temp file is called
+    with open(file_path, 'rb') as f:
+        sheet = openpyxl.load_workbook(f, data_only=True).worksheets[0]
+        raw_rows = [[_cell_text(v) for v in r] for r in sheet.iter_rows(values_only=True)]
+
+    header_idx = next((i for i, r in enumerate(raw_rows)
+                       if XLSX_REQUIRED_COLUMNS <= {XLSX_HEADERS.get(c) for c in r}), None)
+    if header_idx is None:
+        raise ValueError("Couldn't find the transactions table in this file")
+    header = raw_rows[header_idx]
+    position = {XLSX_HEADERS[c]: i for i, c in enumerate(header) if c in XLSX_HEADERS}
+    extra_idx = header.index(XLSX_EXTRA_INFO_HEADER) if XLSX_EXTRA_INFO_HEADER in header else None
+
+    account_number = ""
+    match = XLSX_ACCOUNT_NUMBER_RE.search(" ".join(c for r in raw_rows[:header_idx] for c in r))
+    if match:
+        branch, start, end, suffix = match.groups()
+        account_number = f"{branch}-{(start + end).lstrip('0')}/{suffix}"
+
+    rows = []
+    for raw in raw_rows[header_idx + 1:]:
+        if not any(raw):
+            continue
+        row = [raw[position[col]] if col in position else "" for col in range(8)]
+        extra = raw[extra_idx] if extra_idx is not None else ""
+        row[COL_NOTE] = " | ".join(p for p in (row[COL_NOTE], extra) if p)
+        rows.append(row)
+    return rows, account_number
+
+
 def parse_bank_export(file_path):
-    """Parse a Bank Leumi account export.
+    """Parse a Bank Leumi account export, .xlsx or the older HTML .xls.
 
     Returns (transactions, account_number, skipped_count).
     Each transaction: date (ISO), description, reference, amount (signed),
     balance_after, type ('income'|'expense'), notes.
     Rows are returned oldest-first, ready for insertion.
     """
-    with open(file_path, 'r', encoding='utf-8') as f:
-        content = f.read()
-
-    parser = BankLeumiAccountParser()
-    parser.feed(content)
-
-    match = ACCOUNT_NUMBER_RE.search(" ".join(parser.full_text))
-    account_number = match.group(1) if match else ""
+    with open(file_path, 'rb') as f:
+        is_xlsx = f.read(4) == b'PK\x03\x04'
+    rows, account_number = (_read_xlsx_rows if is_xlsx else _read_html_rows)(file_path)
 
     transactions = []
     skipped = 0
-    for row in parser.rows:
+    for row in rows:
         if len(row) < 7:
             continue  # title row / malformed
         if row[COL_DATE] == HEADER_FIRST_CELL:
@@ -190,7 +266,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Convert a Bank Leumi account export to JSON."
     )
-    parser.add_argument("excel", help="Path to the account export (.xls) file")
+    parser.add_argument("excel", help="Path to the account export (.xlsx or .xls) file")
     parser.add_argument("-o", "--output", default=None, help="Output JSON file path")
     parser.add_argument("--version", action="version", version=f"bank_excel_to_json {__version__}")
     args = parser.parse_args()

@@ -33,7 +33,7 @@ python -m pytest tests/    # full suite, about 45 seconds
 | Backup | `js/backup.js` | `_create_backup()` in `app.py` |
 | Shared helpers and tab switching | `js/shared.js`, `js/tabs.js` | |
 
-File parsers are in `tools/`: `excel_to_json.py` (card `.xls`), `pdf_to_json.py` (card PDF), `bank_excel_to_json.py` (bank `.xls`) and `holdings_filing_to_json.py` (Look-Through `.xlsx`). `convert_data.py`, `migrate_to_db.py` and `expense_data.json` are legacy.
+File parsers are in `tools/`: `excel_to_json.py` (card `.xls`), `pdf_to_json.py` (card PDF), `bank_excel_to_json.py` (bank `.xlsx` and `.xls`) and `holdings_filing_to_json.py` (Look-Through `.xlsx`). `convert_data.py`, `migrate_to_db.py` and `expense_data.json` are legacy.
 
 ## How data gets in
 
@@ -48,7 +48,7 @@ Every file import has two steps: a preview route that parses and writes nothing,
 | Stock value | `POST /api/stock-holdings/<id>/values` | Quantity and unit price; same holding and date overwrites |
 | Look-Through filing | `/api/lookthrough/import` | Same institution and quarter replaces the old filing |
 
-Bank Leumi `.xls` exports are really HTML files, so the Leumi parsers read HTML, not Excel.
+Bank Leumi `.xls` exports are really HTML files. Since December 2026 the bank account export is a real `.xlsx` instead; `bank_excel_to_json.py` reads both and tells them apart by content. The card export is still HTML.
 
 ## Rules that are easy to break
 
@@ -85,6 +85,5 @@ Bank Leumi `.xls` exports are really HTML files, so the Leumi parsers read HTML,
 
 - Bank import: changing the account dropdown while a preview is open makes Confirm save to the newly selected account.
 - Bank import: `verify_balance_chain()` runs only in the command-line tool, not in the browser import.
-- Bank import: the file picker accepts `.xlsx`, but the parser reads only Leumi's HTML `.xls`.
 
 Keep this file short and current: update it in the same commit when a change makes something here wrong.

@@ -701,7 +701,7 @@ function updateTransactionsList() {
                 <tr>
                     ${th('date','Date')}
                     ${th('vendor','Vendor Name')}
-                    <th style="position:relative;">Note<div class="col-resize-handle" onclick="event.stopPropagation()"></div></th>
+                    <th style="position:relative;">Notes<div class="col-resize-handle" onclick="event.stopPropagation()"></div></th>
                     <th style="position:relative;" title="Which payment this is, out of the total, for a Bank Leumi installment purchase">Installment<div class="col-resize-handle" onclick="event.stopPropagation()"></div></th>
                     ${th('category','Category')}
                     ${th('card','Card Number')}

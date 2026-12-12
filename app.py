@@ -738,7 +738,7 @@ def bank_import_preview(account_id):
     f = request.files['file']
     filename = (f.filename or '').lower()
     if not (filename.endswith('.xls') or filename.endswith('.xlsx')):
-        return jsonify({'error': 'Unsupported file type. Use the bank\'s .xls export'}), 400
+        return jsonify({'error': 'Unsupported file type. Use the bank\'s .xlsx or .xls export'}), 400
 
     with tempfile.NamedTemporaryFile(delete=False, suffix='.xls') as tmp:
         f.save(tmp.name)
@@ -746,6 +746,12 @@ def bank_import_preview(account_id):
     try:
         from bank_excel_to_json import parse_bank_export
         transactions, file_account_number, skipped = parse_bank_export(tmp_path)
+    except Exception:
+        # An unexpected layout must reach the user as a message — a bare 500
+        # leaves the page stuck on "Parsing…"
+        app.logger.exception('Bank export could not be parsed')
+        return jsonify({'error': 'Could not read this file. The bank may have changed its export '
+                                 'format. Nothing was imported.'}), 400
     finally:
         os.unlink(tmp_path)
 

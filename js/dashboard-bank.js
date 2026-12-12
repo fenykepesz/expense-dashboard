@@ -365,6 +365,7 @@ async function onBankImportFileChosen() {
             <td>${escapeHtml(t.date)}</td>
             <td>${escapeHtml(t.description)}</td>
             <td>${escapeHtml(t.reference || '')}</td>
+            <td dir="auto" style="font-size:0.85em;max-width:280px;white-space:normal;">${escapeHtml(t.notes || '')}</td>
             <td class="amount-cell" style="color:${t.amount >= 0 ? 'var(--success-color)' : 'inherit'};">${formatCurrency(t.amount)}</td>
             <td class="amount-cell">${t.balance_after === null ? '—' : formatCurrency(t.balance_after)}</td>
             <td>${t.duplicate ? '—' : `<select class="tx-cat-select" onchange="bankImportTransactions[${i}].category = this.value">${importCategoryOpts(t.category)}</select>`}</td>
@@ -919,7 +920,7 @@ function updateBankTransactionsList() {
                     ${th('date', 'Date')}
                     ${th('description', 'Description')}
                     ${th('type', 'Type')}
-                    <th>Note</th>
+                    <th>Notes</th>
                     ${th('category', 'Category')}
                     ${th('account', 'Account')}
                     ${th('amount', 'Amount')}
@@ -933,9 +934,9 @@ function updateBankTransactionsList() {
                         <td>${escapeHtml(t.date)}</td>
                         <td>${escapeHtml(t.description)}</td>
                         <td><span class="category-cell" style="background-color:${t.type === 'income' ? INCOME_COLOR : EXPENSE_COLOR};">${t.type === 'income' ? 'Income' : 'Expense'}</span></td>
-                        <td class="note-col"><input type="text" class="tx-note-input" value="${escapeHtml(t.notes || '')}"
-                            placeholder="Add note…"
-                            onblur="saveBankTxNote(${t.id}, this.value)"
+                        <td class="note-col"><input type="text" class="tx-note-input" dir="auto" value="${escapeHtml(t.notes || '')}"
+                            title="${escapeHtml(t.notes || '')}" placeholder="Add note…"
+                            onblur="this.title = this.value; saveBankTxNote(${t.id}, this.value)"
                             onkeydown="if(event.key==='Enter')this.blur()"></td>
                         <td><span class="tx-cat-text" onclick="startEditBankCategory(this, ${t.id})">${escapeHtml(t.category)}</span></td>
                         <td>${escapeHtml(t.account_name || '')}</td>

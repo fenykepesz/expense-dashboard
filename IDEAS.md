@@ -137,6 +137,14 @@ with a top-level net worth view. Decided so far:
   dropdown) — no login/auth, stays a single local tool operated by one person
 - **Frontend**: split `index.html`'s inline JS into per-dashboard files before/while adding
   the new dashboards, rather than growing one monolithic file further
+- [x] **Bank Accounts: import Leumi's new `.xlsx` account export (v1.39.1)** — in December 2026 the
+  bank replaced its HTML-in-`.xls` export with a real workbook, and the import crashed trying to
+  read it as text. `parse_bank_export()` now picks the reader from the file's content and handles
+  both. Columns are found by header text (several were renamed). The account number is printed with
+  a prefix and a moved slash, so it is converted back to the old form for the account check. The new
+  "מידע נוסף" column (transfer counterparty and purpose) goes into the notes, which the preview now
+  shows; the tables' "Note" column is now "Notes", with the full text on hover. A file that can't be
+  read now gives a clear message instead of leaving the page on "Parsing…".
 - [x] **Net Worth: like-for-like Change card, update tracker, Compare month picker (v1.39.0)** —
   the old "1-Month Change" was total(latest) − total(previous), and the user asked what value it
   really had: updates arrive item by item, so it silently mixed real changes with carried-forward

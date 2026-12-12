@@ -1,9 +1,11 @@
 import io
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
+import openpyxl
 import pytest
 import db
 import app as flask_app
@@ -95,6 +97,79 @@ def test_parse_skips_summary_rows(tmp_path):
 def test_balance_chain_consistent(export_file):
     txns, _, _ = parse_bank_export(export_file)
     assert verify_balance_chain(txns) == []
+
+
+# ── Parser: .xlsx export (December 2026 onwards) ─────────────────────────────
+
+XLSX_HEADER = ["תאריך", "תאריך ערך", "תיאור", "אסמכתה", "חובה", "זכות", 'יתרה בש"ח', "הערה", "מידע נוסף"]
+XLSX_ROWS = [
+    # newest first, like the real file
+    [datetime(2026, 2, 3), datetime(2026, 2, 3), "העברה עצמית", "555", None, 5000, 8100.5, None, "העברה מאת: ישראל ישראלי"],
+    [datetime(2026, 1, 15), datetime(2026, 1, 15), "שכר ינואר", "444", None, 2000, 3100.5, "note!", None],
+    [datetime(2026, 1, 10), datetime(2026, 1, 10), "הע. אינטרנט", "333", 1234.56, None, 1100.5, None, None],
+]
+
+
+def make_xlsx_export(rows=XLSX_ROWS, header=XLSX_HEADER):
+    """Synthetic .xlsx export as bytes: a few metadata rows, then the table."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for r in ([], ["בנק לאומי | תנועות בחשבון"],
+              ["מס` חשבון: 123-330045/67890 | תאריך שמירה/הדפסה: 04/02/2026"],
+              [], ["יתרה", "מסגרת האשראי"], ["\u200e₪ 8,100.50", "\u200e₪ 10,000.00"], [], header, *rows):
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_xlsx_matches_the_html_export(tmp_path, export_file):
+    """The same transactions must come out the same from either format, or
+    overlapping exports would stop being recognised as duplicates."""
+    path = tmp_path / "export.xlsx"
+    path.write_bytes(make_xlsx_export())
+    xlsx, account_number, skipped = parse_bank_export(path)
+    html, html_account_number, _ = parse_bank_export(export_file)
+    assert account_number == html_account_number == "123-45678/90"
+    assert skipped == 0
+    strip_notes = lambda txns: [{k: v for k, v in t.items() if k != "notes"} for t in txns]
+    assert strip_notes(xlsx) == strip_notes(html)
+    assert verify_balance_chain(xlsx) == []
+
+
+def test_xlsx_notes_include_the_extra_info(tmp_path):
+    path = tmp_path / "export.xlsx"
+    path.write_bytes(make_xlsx_export())
+    txns, _, _ = parse_bank_export(path)
+    assert [t["notes"] for t in txns] == ["", "note!", "העברה מאת: ישראל ישראלי"]
+
+
+def test_xlsx_columns_found_by_header_not_position(tmp_path):
+    path = tmp_path / "export.xlsx"
+    path.write_bytes(make_xlsx_export([r[::-1] for r in XLSX_ROWS], XLSX_HEADER[::-1]))
+    txns, _, _ = parse_bank_export(path)
+    assert [t["amount"] for t in txns] == [-1234.56, 2000.0, 5000.0]
+
+
+def test_api_import_xlsx(client):
+    account_id = _make_account(client)
+    resp = client.post(f"/api/bank-accounts/{account_id}/import",
+                       data={"file": (io.BytesIO(make_xlsx_export()), "export.xlsx")},
+                       content_type="multipart/form-data")
+    body = resp.get_json()
+    assert resp.status_code == 200
+    assert body["new_count"] == 3
+    assert body["file_account_number"] == "123-45678/90"
+
+
+def test_api_import_unknown_layout_is_a_clear_error(client):
+    account_id = _make_account(client)
+    for content in (make_xlsx_export(header=["a", "b"]), b"\xff\xfe not an export"):
+        resp = client.post(f"/api/bank-accounts/{account_id}/import",
+                           data={"file": (io.BytesIO(content), "export.xlsx")},
+                           content_type="multipart/form-data")
+        assert resp.status_code == 400
+        assert "Could not read this file" in resp.get_json()["error"]
 
 
 # ── DB duplicate filter ──────────────────────────────────────────────────────
