@@ -94,7 +94,6 @@ Bank Leumi `.xls` exports are really HTML files. Since December 2026 the bank ac
 
 ## Known issues
 
-- Bank import: changing the account dropdown while a preview is open makes Confirm save to the newly selected account.
 - Bank import: `verify_balance_chain()` runs only in the command-line tool, not in the browser import.
 
 Keep this file short and current: update it in the same commit when a change makes something here wrong.

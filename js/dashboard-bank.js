@@ -147,6 +147,7 @@ function renderBankAccountSelect() {
     } else {
         selectedBankAccountId = null;
     }
+    cancelBankImportIfAccountChanged();
 }
 
 async function addNewBankAccount() {
@@ -216,6 +217,7 @@ async function toggleBankAccountCashFlowExclude(id) {
 
 function onBankAccountChange() {
     selectedBankAccountId = document.getElementById('bankAccountSelect').value || null;
+    cancelBankImportIfAccountChanged();
 }
 
 // ── Manual entry ──────────────────────────────────────────────────────
@@ -326,6 +328,18 @@ async function saveBankBalanceModal() {
 // ── File import ───────────────────────────────────────────────────────
 
 let bankImportTransactions = [];
+// The account the open preview was made for. Confirm saves to this one, never
+// to whatever the dropdown says by then.
+let bankImportAccountId = null;
+
+// A preview's duplicates and account check only hold for its own account, so
+// switching accounts closes it rather than carrying it over.
+function cancelBankImportIfAccountChanged() {
+    if (bankImportAccountId === null || bankImportAccountId === selectedBankAccountId) return;
+    resetBankImport();
+    document.getElementById('bankImportStatus').textContent =
+        'Import cancelled because the account changed. Nothing was saved. Choose the file again for this account.';
+}
 
 function startBankImport() {
     if (!selectedBankAccountId) { alert('Select an account first — the import goes into the selected account.'); return; }
@@ -336,20 +350,24 @@ async function onBankImportFileChosen() {
     const input = document.getElementById('bankImportFile');
     const file = input.files[0];
     if (!file || !selectedBankAccountId) return;
+    const accountId = selectedBankAccountId;
     const status = document.getElementById('bankImportStatus');
+    resetBankImport();
+    bankImportAccountId = accountId;
     status.textContent = `Parsing ${file.name}…`;
 
     const form = new FormData();
     form.append('file', file);
-    const resp = await fetch(`/api/bank-accounts/${selectedBankAccountId}/import`, { method: 'POST', body: form });
+    const resp = await fetch(`/api/bank-accounts/${accountId}/import`, { method: 'POST', body: form });
     const result = await resp.json();
     input.value = '';
-    if (!resp.ok) { status.textContent = ''; alert(result.error || 'Failed to parse the file'); return; }
+    if (bankImportAccountId !== accountId) return;  // cancelled while the file was being read
+    if (!resp.ok) { resetBankImport(); status.textContent = ''; alert(result.error || 'Failed to parse the file'); return; }
 
     bankImportTransactions = result.transactions;
     status.textContent = '';
 
-    const account = currentBankAccounts.find(a => String(a.id) === String(selectedBankAccountId));
+    const account = currentBankAccounts.find(a => String(a.id) === String(accountId));
     const accountMismatch = result.file_account_number && account && account.account_number
         && !result.file_account_number.includes(account.account_number)
         && !account.account_number.includes(result.file_account_number);
@@ -376,7 +394,7 @@ async function onBankImportFileChosen() {
 }
 
 async function confirmBankImport() {
-    const resp = await fetch(`/api/bank-accounts/${selectedBankAccountId}/import/confirm`, {
+    const resp = await fetch(`/api/bank-accounts/${bankImportAccountId}/import/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ transactions: bankImportTransactions }),
@@ -391,6 +409,7 @@ async function confirmBankImport() {
 
 function resetBankImport() {
     bankImportTransactions = [];
+    bankImportAccountId = null;
     document.getElementById('bankImportPreview').classList.add('hidden');
     document.getElementById('bankImportPreviewBody').innerHTML = '';
 }
