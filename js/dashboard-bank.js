@@ -147,7 +147,6 @@ function renderBankAccountSelect() {
     } else {
         selectedBankAccountId = null;
     }
-    cancelBankImportIfAccountChanged();
 }
 
 async function addNewBankAccount() {
@@ -168,6 +167,7 @@ async function addNewBankAccount() {
     renderBankAccountsList();
     renderBankAccountSelect();
     populateBankFilters();
+    if (bankImportFiles.length) previewBankImport();  // may match a waiting file now
 }
 
 async function deleteBankAccount(id, name) {
@@ -179,6 +179,7 @@ async function deleteBankAccount(id, name) {
     renderBankAccountsList();
     renderBankAccountSelect();
     reloadBankTransactions();
+    if (bankImportFiles.length) previewBankImport();
 }
 
 async function toggleBankAccountNetWorthExclude(id) {
@@ -217,7 +218,6 @@ async function toggleBankAccountCashFlowExclude(id) {
 
 function onBankAccountChange() {
     selectedBankAccountId = document.getElementById('bankAccountSelect').value || null;
-    cancelBankImportIfAccountChanged();
 }
 
 // ── Manual entry ──────────────────────────────────────────────────────
@@ -327,58 +327,151 @@ async function saveBankBalanceModal() {
 
 // ── File import ───────────────────────────────────────────────────────
 
-let bankImportTransactions = [];
-// The account the open preview was made for. Confirm saves to this one, never
-// to whatever the dropdown says by then.
-let bankImportAccountId = null;
+// One entry per file in the open preview:
+//   id, file        – kept so the batch can be previewed again when it changes
+//   chosenAccountId – picked by the user, only for a file no account matches
+//   saveNumber      – remember the file's number on the chosen account
+//   categories      – row index → category the user changed
+//   preview         – the server's answer for this file
+let bankImportFiles = [];
+let bankImportNextId = 1;
+let bankImportRequest = 0;  // only the newest preview request may draw
+let bankImportBusy = false;
 
-// A preview's duplicates and account check only hold for its own account, so
-// switching accounts closes it rather than carrying it over.
-function cancelBankImportIfAccountChanged() {
-    if (bankImportAccountId === null || bankImportAccountId === selectedBankAccountId) return;
-    resetBankImport();
-    document.getElementById('bankImportStatus').textContent =
-        'Import cancelled because the account changed. Nothing was saved. Choose the file again for this account.';
+const bankImportDropzone = document.getElementById('bankImportDropzone');
+bankImportDropzone.addEventListener('dragover', e => { e.preventDefault(); bankImportDropzone.classList.add('drag-over'); });
+bankImportDropzone.addEventListener('dragleave', () => bankImportDropzone.classList.remove('drag-over'));
+bankImportDropzone.addEventListener('drop', e => {
+    e.preventDefault();
+    bankImportDropzone.classList.remove('drag-over');
+    addBankImportFiles(e.dataTransfer.files);
+});
+
+function onBankImportFilesChosen(input) {
+    const files = [...input.files];
+    input.value = '';  // so the same file can be chosen again
+    addBankImportFiles(files);
 }
 
-function startBankImport() {
-    if (!selectedBankAccountId) { alert('Select an account first — the import goes into the selected account.'); return; }
-    document.getElementById('bankImportFile').click();
+function addBankImportFiles(files) {
+    if (!files.length) return;
+    for (const file of files) {
+        bankImportFiles.push({ id: bankImportNextId++, file, chosenAccountId: null, saveNumber: false, categories: {}, preview: null });
+    }
+    previewBankImport();
 }
 
-async function onBankImportFileChosen() {
-    const input = document.getElementById('bankImportFile');
-    const file = input.files[0];
-    if (!file || !selectedBankAccountId) return;
-    const accountId = selectedBankAccountId;
-    const status = document.getElementById('bankImportStatus');
-    resetBankImport();
-    bankImportAccountId = accountId;
-    status.textContent = `Parsing ${file.name}…`;
+function setBankImportStatus(text) {
+    document.getElementById('bankImportStatus').textContent = text;
+}
+
+// Previews the whole batch, every time it changes: duplicates depend on the
+// other files as well as on the account.
+async function previewBankImport() {
+    if (!bankImportFiles.length) { resetBankImport(); return; }
+    const request = ++bankImportRequest;
+    const batch = bankImportFiles;
+    bankImportBusy = true;
+    setBankImportStatus(`Reading ${batch.length} file${batch.length === 1 ? '' : 's'}…`);
+    updateBankImportConfirm();
 
     const form = new FormData();
-    form.append('file', file);
-    const resp = await fetch(`/api/bank-accounts/${accountId}/import`, { method: 'POST', body: form });
-    const result = await resp.json();
-    input.value = '';
-    if (bankImportAccountId !== accountId) return;  // cancelled while the file was being read
-    if (!resp.ok) { resetBankImport(); status.textContent = ''; alert(result.error || 'Failed to parse the file'); return; }
+    const assignments = {};
+    batch.forEach((f, i) => {
+        form.append('files', f.file);
+        if (f.chosenAccountId) assignments[i] = f.chosenAccountId;
+    });
+    form.append('assignments', JSON.stringify(assignments));
 
-    bankImportTransactions = result.transactions;
-    status.textContent = '';
+    let result, error;
+    try {
+        const resp = await fetch('/api/bank-import', { method: 'POST', body: form });
+        result = await resp.json();
+        if (!resp.ok) error = result.error || 'the server reported a problem';
+    } catch (err) {
+        error = err.message;
+    }
+    if (request !== bankImportRequest) return;  // the batch changed or was cancelled meanwhile
+    if (error) {
+        resetBankImport();
+        setBankImportStatus(`Could not read the files (${error}). Nothing was saved.`);
+        return;
+    }
 
-    const account = currentBankAccounts.find(a => String(a.id) === String(accountId));
-    const accountMismatch = result.file_account_number && account && account.account_number
-        && !result.file_account_number.includes(account.account_number)
-        && !account.account_number.includes(result.file_account_number);
+    batch.forEach((f, i) => {
+        f.preview = result.files[i];
+        for (const [row, category] of Object.entries(f.categories)) f.preview.transactions[row].category = category;
+    });
+    bankImportBusy = false;
+    setBankImportStatus('');
+    renderBankImport();
+}
 
-    document.getElementById('bankImportSummary').innerHTML =
-        `File account <strong>${escapeHtml(result.file_account_number || 'unknown')}</strong> → importing into <strong>${escapeHtml(account ? account.name : '?')}</strong>.` +
-        ` ${result.new_count} new transaction(s), ${result.duplicate_count} duplicate(s) will be skipped.` +
-        (result.skipped ? ` ${result.skipped} unparseable row(s) ignored.` : '') +
-        (accountMismatch ? `<br><strong style="color:var(--error-color);">⚠ The file's account number doesn't match this account — double-check before confirming!</strong>` : '');
+function bankImportFile(id) { return bankImportFiles.find(f => f.id === id); }
 
-    document.getElementById('bankImportPreviewBody').innerHTML = bankImportTransactions.map((t, i) => `
+function removeBankImportFile(id) {
+    bankImportFiles = bankImportFiles.filter(f => f.id !== id);
+    previewBankImport();
+}
+
+function chooseBankImportAccount(id, accountId) {
+    const f = bankImportFile(id);
+    f.chosenAccountId = accountId ? Number(accountId) : null;
+    f.saveNumber = false;
+    previewBankImport();
+}
+
+function setBankImportCategory(id, row, category) {
+    const f = bankImportFile(id);
+    f.categories[row] = category;
+    f.preview.transactions[row].category = category;
+}
+
+function renderBankImport() {
+    document.getElementById('bankImportFiles').innerHTML = bankImportFiles.map(renderBankImportFile).join('');
+    document.getElementById('bankImportPreview').classList.remove('hidden');
+    updateBankImportConfirm();
+}
+
+function renderBankImportFile(f) {
+    const p = f.preview;
+    const header = (icon, title, detail) => `
+        <div class="bank-import-header">
+            <span>${icon} <strong>${title}</strong> ${detail}</span>
+            <span class="bank-import-filename" dir="auto">${escapeHtml(f.file.name)}</span>
+            <button type="button" class="btn-excl" title="Remove this file" onclick="removeBankImportFile(${f.id})">✕</button>
+        </div>`;
+
+    if (p.error) {
+        return `<div class="bank-import-file bank-import-problem">
+            ${header('⛔', 'Can\'t be imported', '')}
+            <p>${escapeHtml(p.error)} This file will be left out.</p>
+        </div>`;
+    }
+
+    const counts = `· ${p.new_count} new · ${p.duplicate_count} duplicate${p.duplicate_count === 1 ? '' : 's'}`
+        + (p.skipped ? ` · ⚠ ${p.skipped} row${p.skipped === 1 ? '' : 's'} couldn't be read` : '');
+    const number = escapeHtml(p.file_account_number || 'none found');
+
+    let chooser = '';
+    if (!p.recognised) {
+        const options = currentBankAccounts.map(a =>
+            `<option value="${a.id}"${a.id === p.account_id ? ' selected' : ''}>${escapeHtml(a.name)}</option>`).join('');
+        chooser = `
+            <div class="bank-import-chooser">
+                <span>No single account matches this file's number (${number}). Import into:</span>
+                <select class="tx-cat-select" onchange="chooseBankImportAccount(${f.id}, this.value)">
+                    <option value="">Choose an account…</option>${options}
+                </select>
+                ${p.account_id && p.file_account_number && !p.saved_account_number ? `
+                    <label><input type="checkbox"${f.saveNumber ? ' checked' : ''} onchange="bankImportFile(${f.id}).saveNumber = this.checked">
+                        Remember this number for ${escapeHtml(p.account_name)}</label>` : ''}
+            </div>
+            ${p.account_id && p.file_account_number && p.saved_account_number ? `
+                <p class="bank-import-mismatch">⚠ ${escapeHtml(p.account_name)} has a different number saved (${escapeHtml(p.saved_account_number)}). Double-check before confirming.</p>` : ''}`;
+    }
+
+    const rows = p.transactions.map((t, i) => `
         <tr class="${t.duplicate ? 'tx-excluded' : ''}">
             <td>${escapeHtml(t.date)}</td>
             <td>${escapeHtml(t.description)}</td>
@@ -386,32 +479,82 @@ async function onBankImportFileChosen() {
             <td dir="auto" style="font-size:0.85em;max-width:280px;white-space:normal;">${escapeHtml(t.notes || '')}</td>
             <td class="amount-cell" style="color:${t.amount >= 0 ? 'var(--success-color)' : 'inherit'};">${formatCurrency(t.amount)}</td>
             <td class="amount-cell">${t.balance_after === null ? '—' : formatCurrency(t.balance_after)}</td>
-            <td>${t.duplicate ? '—' : `<select class="tx-cat-select" onchange="bankImportTransactions[${i}].category = this.value">${importCategoryOpts(t.category)}</select>`}</td>
+            <td>${t.duplicate ? '—' : `<select class="tx-cat-select" onchange="setBankImportCategory(${f.id}, ${i}, this.value)">${importCategoryOpts(t.category)}</select>`}</td>
             <td>${t.duplicate ? '<span style="color:var(--text-secondary);">duplicate</span>' : '<strong style="color:var(--success-color);">new</strong>'}</td>
-        </tr>
-    `).join('');
-    document.getElementById('bankImportPreview').classList.remove('hidden');
+        </tr>`).join('');
+
+    return `<div class="bank-import-file${p.account_id ? '' : ' bank-import-problem'}">
+        ${p.account_id ? header('✓', escapeHtml(p.account_name), counts) : header('⚠', 'Account not recognised', `· ${p.transactions.length} transactions`)}
+        ${chooser}
+        <details${f.open ? ' open' : ''} ontoggle="bankImportFile(${f.id}).open = this.open">
+            <summary>View transactions</summary>
+            <div class="bank-import-rows">
+                <table class="transactions-table">
+                    <thead><tr><th>Date</th><th>Description</th><th>Reference</th><th>Notes</th><th>Amount</th><th>Balance</th><th>Category</th><th>Status</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
+        </details>
+    </div>`;
+}
+
+// Confirm stays off until every readable file has an account, so a file is
+// never left out without the user removing it.
+function updateBankImportConfirm() {
+    const button = document.getElementById('bankImportConfirmBtn');
+    const hint = document.getElementById('bankImportHint');
+    const readable = bankImportFiles.filter(f => f.preview && !f.preview.error);
+    const unassigned = readable.filter(f => !f.preview.account_id).length;
+    const newCount = readable.reduce((sum, f) => sum + f.preview.new_count, 0);
+    button.disabled = bankImportBusy || unassigned > 0 || newCount === 0;
+    button.textContent = `✅ Confirm ${readable.length > 1 ? 'all' : 'import'} (${newCount} new)`;
+    hint.textContent = bankImportBusy ? ''
+        : unassigned ? 'Choose an account for every file, or remove it with ✕.'
+        : newCount === 0 ? 'Nothing new to import.' : '';
 }
 
 async function confirmBankImport() {
-    const resp = await fetch(`/api/bank-accounts/${bankImportAccountId}/import/confirm`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transactions: bankImportTransactions }),
-    });
-    const result = await resp.json();
-    if (!resp.ok) { alert(result.error || 'Import failed'); return; }
+    const ready = bankImportFiles.filter(f => !f.preview.error);
+    bankImportBusy = true;
+    updateBankImportConfirm();
+    let result, error;
+    try {
+        const resp = await fetch('/api/bank-import/confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imports: ready.map(f => ({
+                account_id: f.preview.account_id,
+                transactions: f.preview.transactions,
+                save_account_number: f.saveNumber ? f.preview.file_account_number : '',
+            })) }),
+        });
+        result = await resp.json();
+        if (!resp.ok) error = result.error || 'the server reported a problem';
+    } catch (err) {
+        error = err.message;
+    }
+    if (error) {
+        bankImportBusy = false;
+        updateBankImportConfirm();
+        alert(`Import failed: ${error}`);
+        return;
+    }
     resetBankImport();
-    document.getElementById('bankImportStatus').textContent =
-        `✅ Imported ${result.inserted} transaction(s)` + (result.skipped_duplicates ? `, skipped ${result.skipped_duplicates} duplicate(s)` : '');
+    const byAccount = {};  // two files can belong to one account
+    result.results.forEach(r => { byAccount[r.account_name] = (byAccount[r.account_name] || 0) + r.inserted; });
+    setBankImportStatus(`✅ Imported ${result.inserted} transaction${result.inserted === 1 ? '' : 's'} · `
+        + Object.entries(byAccount).map(([name, n]) => `${name}: ${n}`).join(' · ')
+        + (result.skipped_duplicates ? ` · ${result.skipped_duplicates} duplicate${result.skipped_duplicates === 1 ? '' : 's'} skipped` : ''));
     reloadBankTransactions();
 }
 
 function resetBankImport() {
-    bankImportTransactions = [];
-    bankImportAccountId = null;
+    bankImportFiles = [];
+    bankImportRequest++;  // drop any answer still on its way
+    bankImportBusy = false;
+    setBankImportStatus('');
     document.getElementById('bankImportPreview').classList.add('hidden');
-    document.getElementById('bankImportPreviewBody').innerHTML = '';
+    document.getElementById('bankImportFiles').innerHTML = '';
 }
 
 // ── Filters ───────────────────────────────────────────────────────────
@@ -889,7 +1032,7 @@ function updateBankTransactionsList() {
         listEl.innerHTML = `
             <div class="empty-state">
                 <h3>No transactions found</h3>
-                <p>Try adjusting your filters, or import a bank export above</p>
+                <p>Try adjusting your filters, or import a bank file below</p>
             </div>
         `;
         const pill = document.getElementById('bankExcludedPill');

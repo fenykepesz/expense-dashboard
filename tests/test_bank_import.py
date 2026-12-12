@@ -1,4 +1,5 @@
 import io
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -61,6 +62,31 @@ def client(tmp_path, monkeypatch):
 def _make_account(client, name="Checking", number="45678"):
     resp = client.post("/api/bank-accounts", json={"name": name, "account_number": number})
     return resp.get_json()["accounts"][0]["id"]
+
+
+def _preview(client, *files, assignments=None):
+    """Preview files — bytes, or (bytes, filename) — and return the list."""
+    files = [f if isinstance(f, tuple) else (f, "export.xls") for f in files]
+    resp = client.post("/api/bank-import", content_type="multipart/form-data", data={
+        "files": [(io.BytesIO(content), name) for content, name in files],
+        "assignments": json.dumps(assignments or {}),
+    })
+    assert resp.status_code == 200
+    return resp.get_json()["files"]
+
+
+def _html(rows=None, **kw):
+    return make_export(rows or STANDARD_ROWS, **kw).encode("utf-8")
+
+
+def _upload(client, account_id):
+    """Preview the standard export for an account chosen by hand."""
+    return _preview(client, _html(), assignments={0: account_id})[0]
+
+
+def _confirm(client, account_id, transactions, **extra):
+    return client.post("/api/bank-import/confirm", json={
+        "imports": [{"account_id": account_id, "transactions": transactions, **extra}]})
 
 
 # ── Parser ───────────────────────────────────────────────────────────────────
@@ -152,24 +178,19 @@ def test_xlsx_columns_found_by_header_not_position(tmp_path):
 
 
 def test_api_import_xlsx(client):
-    account_id = _make_account(client)
-    resp = client.post(f"/api/bank-accounts/{account_id}/import",
-                       data={"file": (io.BytesIO(make_xlsx_export()), "export.xlsx")},
-                       content_type="multipart/form-data")
-    body = resp.get_json()
-    assert resp.status_code == 200
-    assert body["new_count"] == 3
-    assert body["file_account_number"] == "123-45678/90"
+    account_id = _make_account(client, number="123-45678/90")
+    preview = _preview(client, (make_xlsx_export(), "export.xlsx"))[0]
+    assert preview["new_count"] == 3
+    assert preview["file_account_number"] == "123-45678/90"
+    assert preview["account_id"] == account_id
 
 
 def test_api_import_unknown_layout_is_a_clear_error(client):
-    account_id = _make_account(client)
+    _make_account(client)
     for content in (make_xlsx_export(header=["a", "b"]), b"\xff\xfe not an export"):
-        resp = client.post(f"/api/bank-accounts/{account_id}/import",
-                           data={"file": (io.BytesIO(content), "export.xlsx")},
-                           content_type="multipart/form-data")
-        assert resp.status_code == 400
-        assert "Could not read this file" in resp.get_json()["error"]
+        preview = _preview(client, (content, "export.xlsx"))[0]
+        assert "Could not read this file" in preview["error"]
+        assert preview["account_id"] is None
 
 
 # ── DB duplicate filter ──────────────────────────────────────────────────────
@@ -204,20 +225,9 @@ def test_insert_preserves_notes(tmp_path):
 
 # ── API ──────────────────────────────────────────────────────────────────────
 
-def _upload(client, account_id):
-    data = make_export(STANDARD_ROWS).encode("utf-8")
-    return client.post(
-        f"/api/bank-accounts/{account_id}/import",
-        data={"file": (io.BytesIO(data), "export.xls")},
-        content_type="multipart/form-data",
-    )
-
-
 def test_import_preview(client):
     account_id = _make_account(client)
-    resp = _upload(client, account_id)
-    assert resp.status_code == 200
-    data = resp.get_json()
+    data = _upload(client, account_id)
     assert data["new_count"] == 3
     assert data["duplicate_count"] == 0
     assert data["file_account_number"] == "123-45678/90"
@@ -226,22 +236,16 @@ def test_import_preview(client):
 
 def test_import_confirm_and_reimport_skips_duplicates(client):
     account_id = _make_account(client)
-    preview = _upload(client, account_id).get_json()
-    confirm = client.post(
-        f"/api/bank-accounts/{account_id}/import/confirm",
-        json={"transactions": preview["transactions"]},
-    )
+    preview = _upload(client, account_id)
+    confirm = _confirm(client, account_id, preview["transactions"])
     assert confirm.status_code == 201
     assert confirm.get_json()["inserted"] == 3
 
     # Same file again: everything is a duplicate, nothing gets inserted
-    preview2 = _upload(client, account_id).get_json()
+    preview2 = _upload(client, account_id)
     assert preview2["new_count"] == 0
     assert preview2["duplicate_count"] == 3
-    confirm2 = client.post(
-        f"/api/bank-accounts/{account_id}/import/confirm",
-        json={"transactions": preview2["transactions"]},
-    )
+    confirm2 = _confirm(client, account_id, preview2["transactions"])
     assert confirm2.get_json()["inserted"] == 0
     assert confirm2.get_json()["skipped_duplicates"] == 3
     assert len(client.get(f"/api/bank-accounts/{account_id}/transactions").get_json()) == 3
@@ -249,9 +253,8 @@ def test_import_confirm_and_reimport_skips_duplicates(client):
 
 def test_all_transactions_listing_includes_account_name(client):
     account_id = _make_account(client, name="Main")
-    preview = _upload(client, account_id).get_json()
-    client.post(f"/api/bank-accounts/{account_id}/import/confirm",
-                json={"transactions": preview["transactions"]})
+    preview = _upload(client, account_id)
+    _confirm(client, account_id, preview["transactions"])
     rows = client.get("/api/bank-transactions").get_json()
     assert len(rows) == 3
     assert all(r["account_name"] == "Main" for r in rows)
@@ -259,18 +262,16 @@ def test_all_transactions_listing_includes_account_name(client):
 
 def test_all_transactions_listing_omits_deleted_accounts(client):
     account_id = _make_account(client, name="Doomed")
-    preview = _upload(client, account_id).get_json()
-    client.post(f"/api/bank-accounts/{account_id}/import/confirm",
-                json={"transactions": preview["transactions"]})
+    preview = _upload(client, account_id)
+    _confirm(client, account_id, preview["transactions"])
     client.delete(f"/api/bank-accounts/{account_id}")
     assert client.get("/api/bank-transactions").get_json() == []
 
 
 def test_patch_bank_transaction_category(client):
     account_id = _make_account(client)
-    preview = _upload(client, account_id).get_json()
-    client.post(f"/api/bank-accounts/{account_id}/import/confirm",
-                json={"transactions": preview["transactions"]})
+    preview = _upload(client, account_id)
+    _confirm(client, account_id, preview["transactions"])
     txn = client.get("/api/bank-transactions").get_json()[0]
     resp = client.patch(f"/api/bank-transactions/{txn['id']}", json={"category": "Groceries"})
     assert resp.status_code == 200
@@ -279,43 +280,136 @@ def test_patch_bank_transaction_category(client):
 
 
 def test_import_rejects_non_excel(client):
-    account_id = _make_account(client)
-    resp = client.post(
-        f"/api/bank-accounts/{account_id}/import",
-        data={"file": (io.BytesIO(b"%PDF"), "statement.pdf")},
-        content_type="multipart/form-data",
-    )
-    assert resp.status_code == 400
+    assert "Unsupported file type" in _preview(client, (b"%PDF", "statement.pdf"))[0]["error"]
 
 
 def test_import_rejects_file_without_transactions(client):
-    account_id = _make_account(client)
-    resp = client.post(
-        f"/api/bank-accounts/{account_id}/import",
-        data={"file": (io.BytesIO(b"<html><body>nothing here</body></html>"), "empty.xls")},
-        content_type="multipart/form-data",
-    )
+    preview = _preview(client, b"<html><body>nothing here</body></html>")[0]
+    assert "No transactions found" in preview["error"]
+
+
+# ── Account recognition and several files at once ────────────────────────────
+
+def _accounts(client):
+    return {a["name"]: a for a in client.get("/api/bank-accounts").get_json()}
+
+
+def _rows_of(client, account_id):
+    return client.get(f"/api/bank-accounts/{account_id}/transactions").get_json()
+
+
+def test_files_go_to_the_accounts_they_name(client):
+    _make_account(client, "First", "111-22222/33")
+    _make_account(client, "Second", "123-45678/90")
+    ids = {name: a["id"] for name, a in _accounts(client).items()}
+    previews = _preview(client, _html(), _html(account_number="111-22222/33"))
+    assert [p["account_id"] for p in previews] == [ids["Second"], ids["First"]]
+    assert all(p["recognised"] for p in previews)
+
+    resp = client.post("/api/bank-import/confirm", json={"imports": [
+        {"account_id": p["account_id"], "transactions": p["transactions"]} for p in previews]})
+    assert resp.status_code == 201
+    assert resp.get_json()["inserted"] == 6
+    assert [len(_rows_of(client, i)) for i in ids.values()] == [3, 3]
+
+
+def test_account_number_matching_ignores_formatting_only(client):
+    account_id = _make_account(client, number=" 123 045678/90 ")
+    assert _preview(client, _html())[0]["account_id"] == account_id
+
+
+@pytest.mark.parametrize("numbers", [
+    [""],                                # nothing saved
+    ["45678"],                           # only part of the number
+    ["123-45678/90", "123-45678/90"],    # two accounts share it
+])
+def test_account_is_never_guessed(client, numbers):
+    for n in numbers:
+        _make_account(client, number=n)
+    preview = _preview(client, _html())[0]
+    assert preview["account_id"] is None
+    assert preview["recognised"] is False
+    assert preview["new_count"] == 3
+
+
+def test_deleted_account_is_not_recognised(client):
+    account_id = _make_account(client, number="123-45678/90")
+    client.delete(f"/api/bank-accounts/{account_id}")
+    assert _preview(client, _html())[0]["account_id"] is None
+
+
+def test_recognised_account_wins_over_an_assignment(client):
+    right = _make_account(client, "Right", "123-45678/90")
+    _make_account(client, "Other", "")
+    other = _accounts(client)["Other"]["id"]
+    assert _preview(client, _html(), assignments={0: other})[0]["account_id"] == right
+
+
+def test_one_bad_file_does_not_stop_the_others(client):
+    _make_account(client, number="123-45678/90")
+    bad, good = _preview(client, (b"%PDF", "statement.pdf"), _html())
+    assert "error" in bad
+    assert good["new_count"] == 3
+
+
+def test_overlapping_files_for_one_account_save_shared_rows_once(client):
+    account_id = _make_account(client, number="123-45678/90")
+    older, newer = _preview(client, _html(STANDARD_ROWS[1:]), _html())
+    assert (older["new_count"], older["duplicate_count"]) == (2, 0)
+    assert (newer["new_count"], newer["duplicate_count"]) == (1, 2)
+    resp = client.post("/api/bank-import/confirm", json={"imports": [
+        {"account_id": account_id, "transactions": p["transactions"]} for p in (older, newer)]})
+    assert [r["inserted"] for r in resp.get_json()["results"]] == [2, 1]
+    assert len(_rows_of(client, account_id)) == 3
+
+
+def test_confirm_saves_all_files_or_none(client):
+    account_id = _make_account(client, number="123-45678/90")
+    rows = _preview(client, _html())[0]["transactions"]
+    resp = client.post("/api/bank-import/confirm", json={"imports": [
+        {"account_id": account_id, "transactions": rows},
+        {"account_id": 9999, "transactions": rows}]})
     assert resp.status_code == 400
+    assert _rows_of(client, account_id) == []
+
+
+def test_confirm_requires_an_account_for_every_file(client):
+    rows = _preview(client, _html())[0]["transactions"]
+    assert _confirm(client, None, rows).status_code == 400
+    assert client.post("/api/bank-import/confirm", json={}).status_code == 400
+
+
+def test_saving_the_account_number_makes_it_recognised_next_time(client):
+    account_id = _make_account(client, number="")
+    preview = _upload(client, account_id)
+    _confirm(client, account_id, preview["transactions"], save_account_number=preview["file_account_number"])
+    assert _preview(client, _html())[0]["recognised"] is True
+
+
+def test_saving_the_account_number_never_replaces_one(client):
+    account_id = _make_account(client, number="111-22222/33")
+    rows = _upload(client, account_id)["transactions"]
+    _confirm(client, account_id, rows, save_account_number="123-45678/90")
+    assert _accounts(client)["Checking"]["account_number"] == "111-22222/33"
 
 
 # ── Bank category rules ──────────────────────────────────────────────────────
 
 def _import(client, account_id):
-    preview = _upload(client, account_id).get_json()
-    client.post(f"/api/bank-accounts/{account_id}/import/confirm",
-                json={"transactions": preview["transactions"]})
+    preview = _upload(client, account_id)
+    _confirm(client, account_id, preview["transactions"])
 
 
 def test_preview_is_uncategorized_without_rules(client):
     account_id = _make_account(client)
-    data = _upload(client, account_id).get_json()
+    data = _upload(client, account_id)
     assert all(t["category"] == "Uncategorized" for t in data["transactions"])
 
 
 def test_preview_suggests_category_from_rule(client):
     client.put("/api/bank-category-rules", json={"description": "שכר ינואר", "category": "Salary"})
     account_id = _make_account(client)
-    data = _upload(client, account_id).get_json()
+    data = _upload(client, account_id)
     by_desc = {t["description"]: t["category"] for t in data["transactions"]}
     assert by_desc["שכר ינואר"] == "Salary"
     assert by_desc["העברה עצמית"] == "Uncategorized"
@@ -324,17 +418,16 @@ def test_preview_suggests_category_from_rule(client):
 def test_rule_match_is_exact_not_substring(client):
     client.put("/api/bank-category-rules", json={"description": "העברה", "category": "Transfers"})
     account_id = _make_account(client)
-    data = _upload(client, account_id).get_json()
+    data = _upload(client, account_id)
     assert all(t["category"] == "Uncategorized" for t in data["transactions"])
 
 
 def test_confirm_stores_category_chosen_in_preview(client):
     account_id = _make_account(client)
-    preview = _upload(client, account_id).get_json()
+    preview = _upload(client, account_id)
     for t in preview["transactions"]:
         t["category"] = "Groceries"
-    client.post(f"/api/bank-accounts/{account_id}/import/confirm",
-                json={"transactions": preview["transactions"]})
+    _confirm(client, account_id, preview["transactions"])
     rows = client.get("/api/bank-transactions").get_json()
     assert all(r["category"] == "Groceries" for r in rows)
 

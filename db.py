@@ -1739,6 +1739,11 @@ def insert_bank_transactions(rows, account_id, db_path=None, imported_at=None):
     ('income' | 'expense'). category/reference/balance_after/notes are optional.
     month/year are derived from date.
     """
+    with _connect(db_path) as conn:
+        return _insert_bank_rows(conn, rows, account_id, imported_at)
+
+
+def _insert_bank_rows(conn, rows, account_id, imported_at=None):
     ts = imported_at or datetime.now().isoformat(timespec="seconds")
     prepared = []
     for r in rows:
@@ -1749,14 +1754,13 @@ def insert_bank_transactions(rows, account_id, db_path=None, imported_at=None):
             r.get("category", "Uncategorized"), dt.strftime("%B"), dt.year, ts,
             r.get("notes", ""),
         ))
-    with _connect(db_path) as conn:
-        conn.executemany(
-            "INSERT INTO bank_transactions "
-            "(account_id, date, description, reference, amount, balance_after, type, "
-            " category, month, year, imported_at, notes) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            prepared,
-        )
+    conn.executemany(
+        "INSERT INTO bank_transactions "
+        "(account_id, date, description, reference, amount, balance_after, type, "
+        " category, month, year, imported_at, notes) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        prepared,
+    )
     return len(prepared)
 
 
@@ -1767,16 +1771,71 @@ def filter_new_bank_transactions(rows, account_id, db_path=None):
     and amount already exists — this is what makes overlapping monthly
     exports safe to re-import.
     """
-    new, duplicates = [], []
     with _connect(db_path) as conn:
-        for r in rows:
-            hit = conn.execute(
-                "SELECT 1 FROM bank_transactions "
-                "WHERE account_id = ? AND date = ? AND reference = ? AND amount = ? LIMIT 1",
-                (account_id, r["date"], r.get("reference", ""), r["amount"]),
-            ).fetchone()
-            (duplicates if hit else new).append(r)
+        return _split_new_bank_rows(conn, rows, account_id)
+
+
+def _split_new_bank_rows(conn, rows, account_id):
+    new, duplicates = [], []
+    for r in rows:
+        hit = conn.execute(
+            "SELECT 1 FROM bank_transactions "
+            "WHERE account_id = ? AND date = ? AND reference = ? AND amount = ? LIMIT 1",
+            (account_id, r["date"], r.get("reference", ""), r["amount"]),
+        ).fetchone()
+        (duplicates if hit else new).append(r)
     return new, duplicates
+
+
+def _account_number_key(account_number):
+    """The number's digit groups without leading zeros, so spacing,
+    separators and zero-padding don't matter when comparing two of them."""
+    return tuple(g.lstrip("0") for g in re.findall(r"\d+", account_number or ""))
+
+
+def match_bank_account(account_number, db_path=None):
+    """The active account with this number, or None.
+
+    Whole numbers only: a partial or ambiguous match returns None so the
+    user is asked, rather than transactions landing in a guessed account.
+    """
+    key = _account_number_key(account_number)
+    if not key:
+        return None
+    matches = [a for a in get_bank_accounts(db_path) if _account_number_key(a["account_number"]) == key]
+    return matches[0] if len(matches) == 1 else None
+
+
+def import_bank_files(imports, db_path=None):
+    """Save several previewed bank files together: all of them or none.
+
+    Each import: account_id, transactions, and optionally
+    save_account_number — stored on the account only if it has none yet.
+    Files are saved in order and each is checked for duplicates again, so a
+    stale preview can't double-insert and two overlapping files for one
+    account save their shared transactions once. Returns one result per file.
+    """
+    results = []
+    with _connect(db_path) as conn:
+        for item in imports:
+            account = conn.execute(
+                "SELECT id, name FROM bank_accounts WHERE id = ? AND is_deleted = 0",
+                (item["account_id"],),
+            ).fetchone()
+            if account is None:
+                raise ValueError("One of the accounts no longer exists.")
+            new, duplicates = _split_new_bank_rows(conn, item["transactions"], account["id"])
+            inserted = _insert_bank_rows(conn, new, account["id"]) if new else 0
+            if item.get("save_account_number"):
+                conn.execute(
+                    "UPDATE bank_accounts SET account_number = ? WHERE id = ? AND account_number = ''",
+                    (item["save_account_number"], account["id"]),
+                )
+            results.append({
+                "account_id": account["id"], "account_name": account["name"],
+                "inserted": inserted, "skipped_duplicates": len(duplicates),
+            })
+    return results
 
 
 def get_bank_transactions(account_id=None, db_path=None):

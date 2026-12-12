@@ -625,6 +625,23 @@
 
         .import-dropzone.compact:hover { border-color: var(--input-border); background: none; }
 
+        .bank-import-file {
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 10px 14px;
+            margin-bottom: 10px;
+            font-size: 0.9em;
+        }
+
+        .bank-import-file.bank-import-problem { border-color: #c2410c; }
+        .bank-import-file p { margin: 8px 0 0; color: var(--text-secondary); }
+        .bank-import-file p.bank-import-mismatch { color: var(--error-color); font-weight: 600; }
+        .bank-import-file summary { cursor: pointer; margin-top: 8px; font-size: 0.9em; color: var(--text-secondary); }
+        .bank-import-header { display: flex; align-items: center; gap: 12px; }
+        .bank-import-filename { margin-left: auto; font-size: 0.85em; color: var(--text-secondary); }
+        .bank-import-chooser { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+        .bank-import-rows { max-height: 320px; overflow-y: auto; margin-top: 6px; }
+
         .fx-rates {
             display: flex;
             gap: 12px;
@@ -1056,7 +1073,7 @@
             </div>
             <h1>💳 Personal Expense Dashboard</h1>
             <p>Track and analyze your spending patterns</p>
-            <span class="version-badge">v1.39.2</span>
+            <span class="version-badge">v1.40.0</span>
 
             <!-- Tab Navigation -->
             <nav class="tab-nav">
@@ -1645,35 +1662,39 @@
             <!-- Add & Import panel -->
             <div class="chart-container" style="margin-bottom:20px;">
                 <div style="margin-bottom:16px;">
-                    <h3 style="margin-bottom:4px;">💵 Add &amp; Import Transactions</h3>
+                    <h3 style="margin-bottom:4px;">📥 Import Bank Files</h3>
                     <p style="color:var(--text-secondary);font-size:0.9em;margin:0;">
-                        Pick the target account, then import a bank export or record entries by hand. A credit card bill should be entered as one lump expense.
+                        Add the exports for all your accounts together. Each file goes to the account whose number it contains, and nothing is saved until you confirm.
                     </p>
                 </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px;">
+                <div id="bankImportDropzone" class="import-dropzone" style="padding:24px 20px;margin-bottom:12px;" onclick="document.getElementById('bankImportFile').click()">
+                    <strong>📂 Drag &amp; drop one or more bank files here</strong>
+                    <p>or <span style="color:#667eea;">browse to choose</span></p>
+                </div>
+                <input type="file" id="bankImportFile" accept=".xls,.xlsx" multiple style="display:none;" onchange="onBankImportFilesChosen(this)">
+                <p id="bankImportStatus" style="font-size:0.85em;color:var(--text-secondary);min-height:1.2em;margin:0 0 12px;"></p>
+
+                <!-- Import preview: one block per file (hidden until files are read) -->
+                <div id="bankImportPreview" class="hidden" style="margin-bottom:20px;">
+                    <div id="bankImportFiles"></div>
+                    <button id="bankImportConfirmBtn" class="btn btn-success" onclick="confirmBankImport()">✅ Confirm all</button>
+                    <button class="btn btn-ghost" style="margin-left:8px;" onclick="resetBankImport()">Cancel</button>
+                    <span id="bankImportHint" style="margin-left:10px;font-size:0.85em;color:var(--text-secondary);"></span>
+                </div>
+            </div>
+
+            <!-- Manual entry panel -->
+            <div class="chart-container" style="margin-bottom:20px;">
+                <div style="margin-bottom:16px;">
+                    <h3 style="margin-bottom:4px;">💵 Add a Transaction by Hand</h3>
+                    <p style="color:var(--text-secondary);font-size:0.9em;margin:0;">
+                        A credit card bill should be entered as one lump expense.
+                    </p>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:20px;">
                     <select id="bankAccountSelect" style="height:34px;padding:0 10px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;" onchange="onBankAccountChange()">
                         <option value="">Select an account…</option>
                     </select>
-                    <input type="file" id="bankImportFile" accept=".xls,.xlsx" style="display:none;" onchange="onBankImportFileChosen()">
-                    <button class="btn btn-ghost" style="height:34px;font-size:0.875em;" onclick="startBankImport()">📥 Import bank export…</button>
-                    <span id="bankImportStatus" style="font-size:0.85em;color:var(--text-secondary);"></span>
-                </div>
-
-                <!-- Import preview (hidden until a file is parsed) -->
-                <div id="bankImportPreview" class="hidden" style="margin-bottom:20px;">
-                    <div id="bankImportSummary" class="duplicate-warning" style="background:rgba(102,126,234,0.08);border-color:#667eea;"></div>
-                    <div style="height:260px;min-height:120px;overflow-y:auto;margin-bottom:12px;resize:vertical;border:1px solid var(--border-color);border-radius:8px;">
-                        <table class="transactions-table">
-                            <thead><tr>
-                                <th>Date</th><th>Description</th><th>Reference</th><th>Notes</th><th>Amount</th><th>Balance</th><th>Category</th><th>Status</th>
-                            </tr></thead>
-                            <tbody id="bankImportPreviewBody"></tbody>
-                        </table>
-                    </div>
-                    <button class="btn btn-success" onclick="confirmBankImport()">✅ Confirm Import</button>
-                    <button class="btn btn-ghost" style="margin-left:8px;" onclick="resetBankImport()">Cancel</button>
-                </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:20px;">
                     <input type="date" id="newBankTxDate" style="height:34px;padding:0 10px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;">
                     <input type="text" id="newBankTxDescription" placeholder="Description"
                         style="height:34px;padding:0 12px;border:1px solid var(--input-border);border-radius:8px;background:var(--input-bg);color:var(--text-primary);font-size:0.875em;width:200px;">

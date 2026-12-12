@@ -53,7 +53,7 @@ Every file import has two steps: a preview route that parses and writes nothing,
 | Data | Route | Notes |
 |---|---|---|
 | Credit cards | `/api/import` | One file can cover all cards. Confirming also saves merchant category rules to `tools/category_rules.json` |
-| Bank file | `/api/bank-accounts/<id>/import` | One file per account; the account is chosen first |
+| Bank files | `/api/bank-import` | Several files at once. `db.match_bank_account()` finds the account from the number in the file, by whole number only; otherwise the user chooses. Confirm saves all files or none |
 | Bank balance only | `POST /api/bank-accounts/<id>/transactions` with `new_balance` | Stored as a zero-amount row with `balance_after` |
 | Fund balance | `POST /api/funds/<id>/balances` | Same fund and date overwrites the entry |
 | Stock value | `POST /api/stock-holdings/<id>/values` | Quantity and unit price; same holding and date overwrites |

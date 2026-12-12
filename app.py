@@ -731,55 +731,90 @@ def remove_bank_transaction(transaction_id):
 
 # --- Bank Import ---
 
-@app.route('/api/bank-accounts/<int:account_id>/import', methods=['POST'])
-def bank_import_preview(account_id):
-    if 'file' not in request.files:
-        return jsonify({'error': 'No file provided'}), 400
-    f = request.files['file']
-    filename = (f.filename or '').lower()
-    if not (filename.endswith('.xls') or filename.endswith('.xlsx')):
-        return jsonify({'error': 'Unsupported file type. Use the bank\'s .xlsx or .xls export'}), 400
-
+def _parse_bank_upload(f):
+    """(transactions, account_number, skipped) for an uploaded bank file.
+    Raises ValueError with a message for the user."""
+    if not (f.filename or '').lower().endswith(('.xls', '.xlsx')):
+        raise ValueError('Unsupported file type. Use the bank\'s .xlsx or .xls export.')
     with tempfile.NamedTemporaryFile(delete=False, suffix='.xls') as tmp:
         f.save(tmp.name)
         tmp_path = tmp.name
     try:
         from bank_excel_to_json import parse_bank_export
-        transactions, file_account_number, skipped = parse_bank_export(tmp_path)
+        parsed = parse_bank_export(tmp_path)
     except Exception:
-        # An unexpected layout must reach the user as a message — a bare 500
-        # leaves the page stuck on "Parsing…"
         app.logger.exception('Bank export could not be parsed')
-        return jsonify({'error': 'Could not read this file. The bank may have changed its export '
-                                 'format. Nothing was imported.'}), 400
+        raise ValueError('Could not read this file. The bank may have changed its export format.')
     finally:
         os.unlink(tmp_path)
-
-    if not transactions:
-        return jsonify({'error': 'No transactions found in the file — is this a Bank Leumi account export?'}), 400
-
-    new, duplicates = db.filter_new_bank_transactions(transactions, account_id)
-    duplicate_keys = {(d['date'], d.get('reference', ''), d['amount']) for d in duplicates}
-    for t in transactions:
-        t['duplicate'] = (t['date'], t.get('reference', ''), t['amount']) in duplicate_keys
-    # Suggestions only — the user sees and can change each one in the
-    # preview before anything is written
-    db.suggest_bank_categories(transactions)
-
-    return jsonify({
-        'transactions': transactions,
-        'new_count': len(new),
-        'duplicate_count': len(duplicates),
-        'skipped': skipped,
-        'file_account_number': file_account_number,
-    })
+    if not parsed[0]:
+        raise ValueError('No transactions found. Is this a Bank Leumi account export?')
+    return parsed
 
 
-@app.route('/api/bank-accounts/<int:account_id>/import/confirm', methods=['POST'])
-def bank_import_confirm(account_id):
-    data = request.get_json()
-    if not data or 'transactions' not in data:
-        return jsonify({'error': 'No transactions provided'}), 400
+@app.route('/api/bank-import', methods=['POST'])
+def bank_import_preview():
+    """Preview one or more bank files. Writes nothing.
+
+    Each file goes to the account whose number it carries. `assignments` (a
+    JSON object, file index → account id) holds the user's choice for files
+    that match no account.
+    """
+    files = request.files.getlist('files')
+    if not files:
+        return jsonify({'error': 'No file provided'}), 400
+    try:
+        assignments = dict(json.loads(request.form.get('assignments') or '{}'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid assignments'}), 400
+
+    accounts = {a['id']: a for a in db.get_bank_accounts()}
+    key = lambda t: (t['date'], t.get('reference', ''), t['amount'])
+    seen = {}  # account id → keys in earlier files of this batch
+    previews = []
+    for i, f in enumerate(files):
+        preview = {'filename': f.filename, 'account_id': None}
+        previews.append(preview)
+        try:
+            transactions, number, skipped = _parse_bank_upload(f)
+        except ValueError as e:
+            preview['error'] = str(e)
+            continue
+
+        matched = db.match_bank_account(number)
+        account = matched or accounts.get(assignments.get(str(i)))
+        # Suggestions only — the user sees and can change each one in the
+        # preview before anything is written
+        db.suggest_bank_categories(transactions)
+        duplicate_keys = set()
+        if account:
+            _, duplicates = db.filter_new_bank_transactions(transactions, account['id'])
+            earlier = seen.setdefault(account['id'], set())
+            duplicate_keys = {key(t) for t in duplicates} | earlier
+        for t in transactions:
+            t['duplicate'] = key(t) in duplicate_keys
+        if account:
+            earlier.update(key(t) for t in transactions)
+        duplicate_count = sum(t['duplicate'] for t in transactions)
+        preview.update({
+            'transactions': transactions,
+            'new_count': len(transactions) - duplicate_count,
+            'duplicate_count': duplicate_count,
+            'skipped': skipped,
+            'file_account_number': number,
+            'account_id': account['id'] if account else None,
+            'account_name': account['name'] if account else None,
+            'recognised': matched is not None,
+            'saved_account_number': account['account_number'] if account else '',
+        })
+    return jsonify({'files': previews})
+
+
+@app.route('/api/bank-import/confirm', methods=['POST'])
+def bank_import_confirm():
+    imports = (request.get_json(silent=True) or {}).get('imports')
+    if not imports or not all(i.get('account_id') and i.get('transactions') for i in imports):
+        return jsonify({'error': 'Every file needs an account and transactions'}), 400
 
     # Auto-backup before inserting, same as the credit card import
     try:
@@ -787,13 +822,14 @@ def bank_import_confirm(account_id):
     except Exception:
         pass
 
-    # Re-filter server-side so a stale preview can never double-insert
-    new, duplicates = db.filter_new_bank_transactions(data['transactions'], account_id)
-    inserted = db.insert_bank_transactions(new, account_id) if new else 0
+    try:
+        results = db.import_bank_files(imports)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     return jsonify({
-        'inserted': inserted,
-        'skipped_duplicates': len(duplicates),
-        'transactions': db.get_bank_transactions(account_id),
+        'results': results,
+        'inserted': sum(r['inserted'] for r in results),
+        'skipped_duplicates': sum(r['skipped_duplicates'] for r in results),
     }), 201
 
 
