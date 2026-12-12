@@ -20,7 +20,7 @@ The roadmap, the reasoning behind past changes (`IDEAS.md`) and Claude's notes (
 
 ```bash
 python app.py              # http://localhost:5000, opens a browser, debug + auto-reload
-python -m pytest tests/    # full suite, about 45 seconds
+python -m pytest tests/    # full suite, about 50 seconds
 ```
 
 `expenses.db` holds the user's real data and is git-ignored. For inspection, open it read-only (`sqlite3.connect('file:expenses.db?mode=ro', uri=True)`). Make a backup before any manual change to it.
@@ -40,6 +40,7 @@ python -m pytest tests/    # full suite, about 45 seconds
 | Stocks (inside the Funds tab) | `js/dashboard-stocks.js` | `stock_holdings`, `stock_values` |
 | Net Worth tab | `js/dashboard-networth.js` | `db.get_net_worth_series()` |
 | Look-Through tab | `js/dashboard-lookthrough.js` | `holdings_filings`, `fund_holdings` |
+| Monthly Update tab (`data-tab="monthly"`) | `js/monthly-update.js` | `monthly_updates`, `monthly_update_checks` |
 | Manage view (gear button, tab id `merchants`) | `js/merchants.js`, `js/household.js` | `categories`, `household_members` |
 | Backup | `js/backup.js` | `_create_backup()` in `app.py` |
 | Shared helpers and tab switching | `js/shared.js`, `js/tabs.js` | |
@@ -57,6 +58,7 @@ Every file import has two steps: a preview route that parses and writes nothing,
 | Bank balance only | `POST /api/bank-accounts/<id>/transactions` with `new_balance` | Stored as a zero-amount row with `balance_after` |
 | Fund balance | `POST /api/funds/<id>/balances` | Same fund and date overwrites the entry |
 | Stock value | `POST /api/stock-holdings/<id>/values` | Quantity and unit price; same holding and date overwrites |
+| Monthly Update value | `PUT /api/monthly-update/<round>/items/<type>/<id>` | Autosaved. Writes an ordinary fund balance, stock value or bank balance row; saving again corrects it, `DELETE` undoes it |
 | Look-Through filing | `/api/lookthrough/import` | Same institution and quarter replaces the old filing |
 
 Bank Leumi `.xls` exports are really HTML files. Since December 2026 the bank account export is a real `.xlsx` instead; `bank_excel_to_json.py` reads both and tells them apart by content. The card export is still HTML.
@@ -68,6 +70,8 @@ Bank Leumi `.xls` exports are really HTML files. Since December 2026 the bank ac
 - **Card dates:** `date` is aligned to the billing month. `transaction_date` is the real purchase date.
 - **Bank amounts:** income is positive and expenses are negative. The server sets the sign for manual entries.
 - **Bank balance:** `balance_after` is the bank's real balance and overrides the running sum, even on excluded rows. Excluded rows without it are skipped. The rule is in `_next_bank_balance()`, shared by `get_bank_accounts()` and `get_net_worth_series()`.
+- **Monthly Update:** a check stores the row it wrote (`entry_id`) and what that row held before (`replaced`), so Undo can restore it. A value changed elsewhere since is left alone. It never overwrites a real bank transaction. Items are grouped by `company_name`, `brokerage_firm` and `bank_name`; real estate is left out.
+- **Bank import panel:** `#bankImportPanel` exists once and is moved between the Bank Accounts and Monthly Update tabs by `placeBankImportPanel()`.
 - **Net worth:** uses the last entry in each month and carries it forward. `data_months` lists the months with a real entry.
 - **Three separate exclude flags:** `excluded` (one transaction), `excluded_from_net_worth` (a whole item) and `excluded_from_cash_flow` (a bank account hidden from cash-flow views but still in net worth).
 - **Stock tax:** calculated only in `db._compute_stock_value()`. An empty cost basis means unknown, not zero, and the UI shows a warning instead of a guess.

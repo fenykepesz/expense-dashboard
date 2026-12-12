@@ -98,7 +98,8 @@ CREATE TABLE IF NOT EXISTS bank_accounts (
     is_deleted              INTEGER NOT NULL DEFAULT 0,
     excluded_from_net_worth INTEGER NOT NULL DEFAULT 0,
     risk_level              INTEGER NOT NULL DEFAULT 0,
-    risk_note               TEXT    NOT NULL DEFAULT ''
+    risk_note               TEXT    NOT NULL DEFAULT '',
+    bank_name               TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS bank_transactions (
@@ -175,6 +176,29 @@ CREATE TABLE IF NOT EXISTS fund_holdings (
     sector          TEXT    NOT NULL DEFAULT '',
     currency        TEXT    NOT NULL DEFAULT '',
     asset_class     TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS monthly_updates (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at  TEXT NOT NULL,
+    finished_at TEXT NOT NULL DEFAULT ''
+);
+
+-- What was checked in an update. `status` is 'saved' (a value was typed) or
+-- 'none' (no newer value). `entry_id` is the fund_balances / stock_values /
+-- bank_transactions row it wrote, and `replaced` (JSON) what that row held
+-- before, so Undo can put it back.
+CREATE TABLE IF NOT EXISTS monthly_update_checks (
+    update_id INTEGER NOT NULL REFERENCES monthly_updates(id),
+    item_type TEXT    NOT NULL,
+    item_id   INTEGER NOT NULL,
+    status    TEXT    NOT NULL,
+    date      TEXT,
+    value     REAL,
+    quantity  REAL,
+    entry_id  INTEGER,
+    replaced  TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (update_id, item_type, item_id)
 );
 """
 
@@ -321,6 +345,7 @@ def init_db(db_path=None):
             ("risk_level",              "INTEGER NOT NULL DEFAULT 0"),
             ("risk_note",               "TEXT NOT NULL DEFAULT ''"),
             ("excluded_from_cash_flow", "INTEGER NOT NULL DEFAULT 0"),
+            ("bank_name",               "TEXT NOT NULL DEFAULT ''"),
         ]:
             try:
                 conn.execute(f"ALTER TABLE bank_accounts ADD COLUMN {col} {definition}")
@@ -1665,7 +1690,7 @@ def get_bank_accounts(db_path=None):
             """
             SELECT a.id, a.name, a.account_number, a.owner_id,
                    a.excluded_from_net_worth, a.risk_level, a.risk_note,
-                   a.excluded_from_cash_flow, m.name AS owner_name,
+                   a.excluded_from_cash_flow, a.bank_name, m.name AS owner_name,
                    SUBSTR(bt.imported_at, 1, 10) AS last_imported_date
             FROM bank_accounts a
             LEFT JOIN household_members m ON m.id = a.owner_id
@@ -1719,6 +1744,7 @@ def delete_bank_account(account_id, db_path=None):
 
 BANK_ACCOUNT_EDITABLE_FIELDS = {
     "excluded_from_net_worth", "risk_level", "risk_note", "excluded_from_cash_flow", "owner_id",
+    "bank_name",
 }
 
 
@@ -2123,3 +2149,290 @@ def get_net_worth_series(db_path=None):
         })
 
     return {"months": months, "series": series}
+
+
+# ── Monthly update ────────────────────────────────────────────────────────────
+#
+# One "round" is one pass over everything that needs a new value. A round only
+# remembers what was checked; the values themselves are ordinary fund balances,
+# stock values and bank rows, saved as soon as they are typed.
+
+# Houses and the like have no value to look up every month.
+MONTHLY_UPDATE_SKIPPED_FUND_TYPES = {"real_estate"}
+
+
+def _monthly_round(conn, where="", params=()):
+    row = conn.execute(
+        f"SELECT * FROM monthly_updates {where} ORDER BY id DESC LIMIT 1", params
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _monthly_imports_since(conn, round_):
+    """Files imported from this moment on count for the round: from the start
+    of the day it was opened (so an import done just before opening it
+    counts), but never from before the previous round was finished."""
+    previous = _monthly_round(conn, "WHERE id < ?", (round_["id"],))
+    return max(round_["started_at"][:10], previous["finished_at"] if previous else "")
+
+
+def start_monthly_update(db_path=None):
+    """Open a new round, finishing any round that is still open."""
+    now = datetime.now().isoformat(timespec="seconds")
+    with _connect(db_path) as conn:
+        conn.execute("UPDATE monthly_updates SET finished_at = ? WHERE finished_at = ''", (now,))
+        conn.execute("INSERT INTO monthly_updates (started_at) VALUES (?)", (now,))
+    return get_monthly_update(db_path)
+
+
+def set_monthly_update_finished(round_id, finished, db_path=None):
+    """Finish the newest round, or reopen it."""
+    with _connect(db_path) as conn:
+        newest = _monthly_round(conn)
+        if newest is None or newest["id"] != round_id:
+            raise ValueError("This update is no longer the current one. Reload the page.")
+        conn.execute(
+            "UPDATE monthly_updates SET finished_at = ? WHERE id = ?",
+            (datetime.now().isoformat(timespec="seconds") if finished else "", round_id),
+        )
+    return get_monthly_update(db_path)
+
+
+def get_monthly_update(db_path=None):
+    """The newest round (None if there has never been one) and every item to check.
+
+    An item's last_value/last_date are what was known before this round: the
+    entry the round itself wrote is left out, and one it replaced is shown
+    with its old value.
+    """
+    with _connect(db_path) as conn:
+        round_ = _monthly_round(conn)
+        return {"round": round_, "items": _monthly_items(conn, round_)}
+
+
+def _monthly_items(conn, round_):
+    checks = {}
+    since = None
+    if round_:
+        since = _monthly_imports_since(conn, round_)
+        for r in conn.execute("SELECT * FROM monthly_update_checks WHERE update_id = ?", (round_["id"],)):
+            checks[(r["item_type"], r["item_id"])] = dict(r)
+
+    def entries(sql):
+        by_item = {}
+        for r in conn.execute(sql):
+            by_item.setdefault(r["item_id"], []).append(dict(r))
+        return by_item
+
+    def build(item_type, item_id, kind, history, **fields):
+        check = checks.get((item_type, item_id))
+        last = None
+        for e in history:  # newest first
+            if check and check["entry_id"] == e["id"]:
+                if not check["replaced"]:
+                    continue
+                e = {**e, **json.loads(check["replaced"])}
+            last = e
+            break
+        return {
+            "type": item_type, "id": item_id, "kind": kind,
+            "last_value": last["value"] if last else None,
+            "last_date": last["date"] if last else None,
+            "last_quantity": last.get("quantity") if last else None,
+            "status": check["status"] if check else None,
+            "date": check["date"] if check else None,
+            "value": check["value"] if check else None,
+            "quantity": check["quantity"] if check else None,
+            **fields,
+        }
+
+    items = []
+
+    cards = conn.execute("SELECT MAX(imported_at) AS at, MAX(date) AS last FROM transactions").fetchone()
+    if cards["last"]:
+        item = build("cards", 0, "cards", [], name="Credit card statement", group="", owner="", detail="")
+        item["last_imported"] = cards["at"][:10]
+        if since and cards["at"] >= since:
+            item["status"] = "saved"
+        items.append(item)
+
+    rows = conn.execute(
+        """
+        SELECT a.*, m.name AS owner,
+               COUNT(t.id) AS row_count, COALESCE(SUM(t.amount != 0), 0) AS activity,
+               MAX(t.imported_at) AS imported_at
+        FROM bank_accounts a
+        LEFT JOIN household_members m ON m.id = a.owner_id
+        LEFT JOIN bank_transactions t ON t.account_id = a.id
+        WHERE a.is_deleted = 0 GROUP BY a.id ORDER BY a.name
+        """
+    ).fetchall()
+    bank_entries = {}
+    running = {}
+    for t in conn.execute(
+        "SELECT id, account_id, date, amount, balance_after, excluded FROM bank_transactions ORDER BY date, id"
+    ):
+        balance = _next_bank_balance(running.get(t["account_id"], 0.0), t)
+        if balance is not None:
+            running[t["account_id"]] = balance
+            bank_entries.setdefault(t["account_id"], []).insert(
+                0, {"id": t["id"], "date": t["date"], "value": round(balance, 2)})
+    for a in rows:
+        # An account with real transactions is updated from the bank's file;
+        # one that only ever gets a balance is typed in.
+        from_file = not a["excluded_from_cash_flow"] and (
+            a["activity"] > 0 or (a["row_count"] == 0 and a["account_number"] != ""))
+        item = build("bank", a["id"], "file" if from_file else "value", bank_entries.get(a["id"], []),
+                     name=a["name"], group=a["bank_name"], owner=a["owner"] or "", detail=a["account_number"])
+        if from_file:
+            item["last_imported"] = (a["imported_at"] or "")[:10]
+            if since and a["imported_at"] and a["imported_at"] >= since:
+                item["status"] = "saved"
+        items.append(item)
+
+    balances = entries("SELECT id, fund_id AS item_id, date, balance AS value FROM fund_balances ORDER BY date DESC")
+    for f in conn.execute(
+        "SELECT f.*, m.name AS owner FROM funds f LEFT JOIN household_members m ON m.id = f.owner_id "
+        "WHERE f.is_deleted = 0 ORDER BY f.name, f.id"
+    ):
+        if f["fund_type"] in MONTHLY_UPDATE_SKIPPED_FUND_TYPES:
+            continue
+        items.append(build("fund", f["id"], "value", balances.get(f["id"], []), name=f["name"],
+                           group=f["company_name"], owner=f["owner"] or "", detail=f["fund_number"],
+                           subtype=f["fund_type"]))
+
+    values = entries("SELECT id, holding_id AS item_id, date, price_per_unit AS value, quantity "
+                     "FROM stock_values ORDER BY date DESC")
+    for h in conn.execute(
+        "SELECT h.*, m.name AS owner FROM stock_holdings h LEFT JOIN household_members m ON m.id = h.owner_id "
+        "WHERE h.is_deleted = 0 ORDER BY h.symbol, h.id"
+    ):
+        items.append(build("stock", h["id"], "stock", values.get(h["id"], []), name=h["symbol"],
+                           group=h["brokerage_firm"], owner=h["owner"] or "", detail="",
+                           subtype=h["holding_type"]))
+    return items
+
+
+def _open_monthly_round(conn, round_id):
+    newest = _monthly_round(conn)
+    if newest is None or newest["id"] != round_id or newest["finished_at"]:
+        raise ValueError("This update is no longer open. Reload the page.")
+
+
+def _monthly_item(conn, item_type, item_id):
+    item = next((i for i in _monthly_items(conn, _monthly_round(conn))
+                 if i["type"] == item_type and i["id"] == item_id), None)
+    if item is None:
+        raise ValueError("This item is not part of the monthly update.")
+    return item
+
+
+_MONTHLY_ENTRY_TABLES = {
+    # item type: (table, owner column, value column)
+    "fund": ("fund_balances", "fund_id", "balance"),
+    "stock": ("stock_values", "holding_id", "price_per_unit"),
+    "bank": ("bank_transactions", "account_id", "balance_after"),
+}
+
+
+def _revert_monthly_check(conn, round_id, item_type, item_id):
+    """Forget an item's check and take back the value it saved: delete the
+    entry, or restore the value it replaced. An entry that was changed
+    somewhere else since is left alone."""
+    key = (round_id, item_type, item_id)
+    check = conn.execute(
+        "SELECT * FROM monthly_update_checks WHERE update_id = ? AND item_type = ? AND item_id = ?", key
+    ).fetchone()
+    if check is None:
+        return
+    if check["status"] == "saved":
+        table, _, value_col = _MONTHLY_ENTRY_TABLES[item_type]
+        entry = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (check["entry_id"],)).fetchone()
+        ours = entry is not None and entry["date"] == check["date"] and entry[value_col] == check["value"] and (
+            item_type != "stock" or entry["quantity"] == check["quantity"])
+        if ours and check["replaced"]:
+            old = json.loads(check["replaced"])
+            columns = {value_col: old["value"], **{k: v for k, v in old.items() if k != "value"}}
+            conn.execute(
+                f"UPDATE {table} SET {', '.join(c + ' = ?' for c in columns)} WHERE id = ?",
+                (*columns.values(), check["entry_id"]),
+            )
+        elif ours:
+            conn.execute(f"DELETE FROM {table} WHERE id = ?", (check["entry_id"],))
+    conn.execute(
+        "DELETE FROM monthly_update_checks WHERE update_id = ? AND item_type = ? AND item_id = ?", key)
+
+
+def save_monthly_value(round_id, item_type, item_id, date, value, quantity=None, db_path=None):
+    """Save one typed value and mark its item as checked. Saving an item again
+    corrects the first save instead of adding another entry. Returns the item."""
+    datetime.strptime(date, "%Y-%m-%d")
+    with _connect(db_path) as conn:
+        _open_monthly_round(conn, round_id)
+        kind = _monthly_item(conn, item_type, item_id)["kind"]
+        if kind not in ("value", "stock"):
+            raise ValueError("This item is updated by importing a file.")
+        if kind == "stock" and not quantity:
+            raise ValueError("A stock needs a quantity.")
+        _revert_monthly_check(conn, round_id, item_type, item_id)
+
+        table, owner_col, value_col = _MONTHLY_ENTRY_TABLES[item_type]
+        existing = conn.execute(
+            f"SELECT * FROM {table} WHERE {owner_col} = ? AND date = ? ORDER BY id DESC LIMIT 1", (item_id, date)
+        ).fetchone()
+        # A bank account can have several rows on one day. Only a plain
+        # balance entry may be corrected, never a real transaction.
+        if item_type == "bank" and existing is not None and (
+                existing["amount"] != 0 or existing["balance_after"] is None or existing["excluded"]):
+            existing = None
+
+        now = datetime.now().isoformat(timespec="seconds")
+        new = {value_col: value}
+        if item_type == "stock":
+            new["quantity"] = quantity
+        if item_type == "bank":
+            new["imported_at"] = now
+        replaced = ""
+        if existing is not None:
+            replaced = json.dumps({"value": existing[value_col], **{c: existing[c] for c in new if c != value_col}})
+            entry_id = existing["id"]
+            conn.execute(f"UPDATE {table} SET {', '.join(c + ' = ?' for c in new)} WHERE id = ?",
+                         (*new.values(), entry_id))
+        else:
+            if item_type == "bank":
+                _insert_bank_rows(conn, [{"date": date, "description": "Balance update", "amount": 0,
+                                          "type": "income", "balance_after": value}], item_id, now)
+            else:
+                columns = [owner_col, "date", *new]
+                conn.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                             (item_id, date, *new.values()))
+            entry_id = conn.execute(f"SELECT MAX(id) FROM {table} WHERE {owner_col} = ?", (item_id,)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO monthly_update_checks "
+            "(update_id, item_type, item_id, status, date, value, quantity, entry_id, replaced) "
+            "VALUES (?, ?, ?, 'saved', ?, ?, ?, ?, ?)",
+            (round_id, item_type, item_id, date, value, quantity if item_type == "stock" else None, entry_id, replaced),
+        )
+        return _monthly_item(conn, item_type, item_id)
+
+
+def mark_monthly_no_newer(round_id, item_type, item_id, db_path=None):
+    """Mark an item as checked without saving a value. Returns the item."""
+    with _connect(db_path) as conn:
+        _open_monthly_round(conn, round_id)
+        _monthly_item(conn, item_type, item_id)
+        _revert_monthly_check(conn, round_id, item_type, item_id)
+        conn.execute(
+            "INSERT INTO monthly_update_checks (update_id, item_type, item_id, status) VALUES (?, ?, ?, 'none')",
+            (round_id, item_type, item_id),
+        )
+        return _monthly_item(conn, item_type, item_id)
+
+
+def undo_monthly_check(round_id, item_type, item_id, db_path=None):
+    """Uncheck an item and take back the value it saved. Returns the item."""
+    with _connect(db_path) as conn:
+        _open_monthly_round(conn, round_id)
+        _monthly_item(conn, item_type, item_id)
+        _revert_monthly_check(conn, round_id, item_type, item_id)
+        return _monthly_item(conn, item_type, item_id)

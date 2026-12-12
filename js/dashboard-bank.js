@@ -83,7 +83,22 @@ async function updateBankAccountOwner(id, ownerId) {
     reloadBankTransactions();
 }
 
+async function updateBankAccountBank(id, bankName) {
+    const resp = await fetch(`/api/bank-accounts/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bank_name: bankName }),
+    });
+    const result = await resp.json();
+    if (!resp.ok) { alert(result.error || 'Failed to update bank'); return; }
+    currentBankAccounts = result.accounts;
+    renderBankAccountsList();
+}
+
 function renderBankAccountsList() {
+    document.getElementById('bankNameOptions').innerHTML =
+        [...new Set(currentBankAccounts.map(a => a.bank_name).filter(Boolean))].sort()
+            .map(b => `<option value="${escapeHtml(b)}"></option>`).join('');
     const list = document.getElementById('bankAccountsList');
     if (!currentBankAccounts.length) {
         list.innerHTML = '<span style="color:var(--text-secondary);font-size:0.9em;">No bank accounts yet — add one above.</span>';
@@ -94,6 +109,7 @@ function renderBankAccountsList() {
             ${escapeHtml(a.name)}
             <span class="cat-pill-count">${a.account_number ? '*' + escapeHtml(a.account_number) + ' · ' : ''}Risk: ${escapeHtml(RISK_LEVEL_LABELS[a.risk_level])}${a.current_balance != null ? ` · ${formatCurrency(a.current_balance)}` : ''}${a.excluded_from_net_worth ? ' · ⊘ excluded from Net Worth' : ''}${a.excluded_from_cash_flow ? ' · 🙈 holding only' : ''}</span>
             <select class="tx-cat-select" title="Owner" onchange="updateBankAccountOwner(${a.id}, this.value || null)">${bankOwnerOptions(a.owner_id)}</select>
+            <input class="tx-cat-select" style="width:110px;" list="bankNameOptions" title="Bank — groups this account in the Monthly Update" placeholder="Bank…" value="${escapeHtml(a.bank_name)}" onchange="updateBankAccountBank(${a.id}, this.value)">
             <button class="cat-pill-del" title="Update balance" onclick="openBankBalanceModal(${a.id})" style="color:var(--text-secondary);">📈</button>
             <button class="cat-pill-del" title="${a.excluded_from_cash_flow ? 'Show in Bank Accounts cash-flow view' : 'Hide from Bank Accounts cash-flow view — for a holding-only account with no real transaction activity'}" onclick="toggleBankAccountCashFlowExclude(${a.id})" style="color:var(--text-secondary);">${a.excluded_from_cash_flow ? '👁' : '🙈'}</button>
             <button class="cat-pill-del" title="Edit risk" onclick="startEditBankAccountRisk(${a.id})" style="color:var(--text-secondary);">✎</button>
@@ -546,6 +562,7 @@ async function confirmBankImport() {
         + Object.entries(byAccount).map(([name, n]) => `${name}: ${n}`).join(' · ')
         + (result.skipped_duplicates ? ` · ${result.skipped_duplicates} duplicate${result.skipped_duplicates === 1 ? '' : 's'} skipped` : ''));
     reloadBankTransactions();
+    if (!document.getElementById('tab-monthly').classList.contains('hidden')) loadMonthlyUpdate();
 }
 
 function resetBankImport() {

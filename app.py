@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import sys
 import tempfile
@@ -644,6 +645,8 @@ def patch_bank_account(account_id):
         fields['risk_note'] = (data.get('risk_note') or '').strip()
     if 'owner_id' in data:
         fields['owner_id'] = data['owner_id']
+    if 'bank_name' in data:
+        fields['bank_name'] = (data.get('bank_name') or '').strip()
     if not fields:
         return jsonify({'error': 'no editable fields provided'}), 400
     try:
@@ -889,6 +892,73 @@ def backup_info():
         "last_backup_at": last,
         "backup_path": config.get("backup_path", str(DEFAULT_BACKUP_PATH)),
     })
+
+
+# --- Monthly Update ---
+
+@app.route('/api/monthly-update')
+def get_monthly_update():
+    return jsonify(db.get_monthly_update())
+
+
+@app.route('/api/monthly-update', methods=['POST'])
+def start_monthly_update():
+    return jsonify(db.start_monthly_update()), 201
+
+
+@app.route('/api/monthly-update/<int:round_id>', methods=['PATCH'])
+def patch_monthly_update(round_id):
+    data = request.get_json() or {}
+    if not isinstance(data.get('finished'), bool):
+        return jsonify({'error': 'finished must be true or false'}), 400
+    try:
+        return jsonify(db.set_monthly_update_finished(round_id, data['finished']))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+
+
+def _is_amount(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+@app.route('/api/monthly-update/<int:round_id>/items/<item_type>/<int:item_id>', methods=['PUT'])
+def check_monthly_item(round_id, item_type, item_id):
+    """Save a typed value, or {"no_newer_value": true} to check without one."""
+    data = request.get_json() or {}
+    try:
+        if data.get('no_newer_value'):
+            return jsonify(db.mark_monthly_no_newer(round_id, item_type, item_id))
+
+        date, value, quantity = data.get('date'), data.get('value'), data.get('quantity')
+        if not _is_amount(value):
+            return jsonify({'error': 'value must be a number'}), 400
+        if quantity is not None and (not _is_amount(quantity) or quantity <= 0):
+            return jsonify({'error': 'quantity must be a number above zero'}), 400
+        try:
+            date = datetime.strptime(date or '', '%Y-%m-%d').strftime('%Y-%m-%d')
+        except (TypeError, ValueError):
+            return jsonify({'error': 'date must be a valid date'}), 400
+        if date > datetime.now().strftime('%Y-%m-%d'):
+            return jsonify({'error': 'The value date is in the future.'}), 400
+
+        # Back up once per update, before its first value is saved
+        if not any(i['status'] == 'saved' and i['kind'] in ('value', 'stock')
+                   for i in db.get_monthly_update()['items']):
+            try:
+                _create_backup()
+            except Exception:
+                pass
+        return jsonify(db.save_monthly_value(round_id, item_type, item_id, date, value, quantity))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+
+
+@app.route('/api/monthly-update/<int:round_id>/items/<item_type>/<int:item_id>', methods=['DELETE'])
+def undo_monthly_item(round_id, item_type, item_id):
+    try:
+        return jsonify(db.undo_monthly_check(round_id, item_type, item_id))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
 
 
 # --- Config ---

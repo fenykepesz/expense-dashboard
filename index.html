@@ -595,6 +595,72 @@
             border-bottom-color: #667eea;
         }
 
+        /* --- Monthly Update Tab --- */
+        .mu-top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
+        .mu-top h3 { margin: 0; color: var(--text-primary); font-size: 1.5em; }
+        #tab-monthly small { color: var(--text-secondary); font-size: 0.85em; }
+        .mu-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--input-border); margin: 16px 0 8px; }
+        .mu-bar-saved { background: #0d9488; }
+        .mu-bar-none { background: #667eea; }
+        #muProgress { margin-bottom: 20px; }
+        .mu-panel, .mu-group { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 15px; box-shadow: 0 5px 15px var(--shadow-color); margin-bottom: 12px; scroll-margin-top: 12px; }
+        .mu-panel { padding: 22px; }
+        .mu-panel h4 { font-size: 1.15em; margin-bottom: 6px; }
+        .mu-panel p, .mu-panel ul { margin-bottom: 14px; }
+        .mu-panel ul { padding-inline-start: 22px; }
+        .mu-ask { border-color: #c2410c; }
+        .mu-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+        .mu-figures strong { display: block; font-size: 2em; line-height: 1.1; }
+        .mu-open { border-color: #667eea; }
+        .mu-group-head { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 58px; padding: 12px 20px; border: none; border-radius: 15px; background: none; color: var(--text-primary); font: inherit; text-align: start; cursor: pointer; }
+        .mu-group-head strong { flex: 1; font-size: 1.1em; text-align: left; }
+        .mu-pill { font-size: 0.85em; font-weight: 600; padding: 3px 12px; border-radius: 14px; background: rgba(102, 126, 234, 0.15); white-space: nowrap; }
+        .mu-pill-done { background: rgba(13, 148, 136, 0.18); }
+        .mu-group-body { padding: 0 20px 20px; }
+        .mu-when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 16px; border-radius: 12px; background: rgba(102, 126, 234, 0.1); }
+        .mu-when > span { flex-basis: 100%; font-size: 0.9em; }
+        .mu-when input { width: 165px; }
+        .mu-row { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) 222px 124px 108px 150px; gap: 4px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border-color); }
+        .mu-row > * { min-width: 0; }
+        .mu-import-row { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) 150px; }
+        .mu-head { font-size: 0.85em; color: var(--text-secondary); padding: 14px 0 6px; }
+        .mu-head span:nth-child(3), .mu-head span:nth-child(5) { text-align: end; }
+        .mu-name strong, .mu-name small, .mu-last small, .mu-change small { display: block; }
+        .mu-name strong { font-weight: 600; text-align: left; }
+        .mu-bank { margin-top: 6px; width: 100%; max-width: 240px; }
+        .mu-last, .mu-change, .mu-box input { font-variant-numeric: tabular-nums; }
+        .mu-change { text-align: end; }
+        .mu-box { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+        .mu-box input { width: 100%; max-width: 172px; min-width: 0; text-align: end; font-size: 1em; }
+        .mu-box .mu-quantity { flex: 0 0 82px; padding-inline: 8px; }
+        .mu-date input { width: 100%; padding: 8px 4px; }
+        .mu-date-btn, .mu-link { border: none; background: none; color: var(--text-primary); font: inherit; font-size: 0.9em; padding: 8px 2px; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; white-space: nowrap; }
+        .mu-own-date { font-weight: 700; color: #c2410c; }
+        .mu-link { padding: 8px 4px; text-decoration-style: solid; }
+        .mu-end { text-align: end; }
+        .mu-small { font-size: 0.82em; padding: 8px 12px; }
+        .mu-status { font-size: 0.88em; font-weight: 600; color: var(--text-secondary); }
+        .mu-ok { color: #0d9488; }
+        .mu-warn { color: #c2410c; }
+        .mu-message { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; border-radius: 10px; font-size: 0.88em; background: rgba(102, 126, 234, 0.1); }
+        .mu-message:empty { display: none; }
+        .mu-message-warn { background: rgba(194, 65, 12, 0.12); color: #c2410c; }
+        .mu-foot { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; padding-top: 16px; }
+        #muImportSlot { margin-top: 16px; }
+        [data-theme="dark"] .mu-own-date, [data-theme="dark"] .mu-warn, [data-theme="dark"] .mu-message-warn { color: #fb9a63; }
+        [data-theme="dark"] .mu-ok { color: #4fd1c5; }
+        #tab-monthly :is(button, input):focus-visible { outline: 3px solid #667eea; outline-offset: 1px; }
+        #muToast { position: fixed; inset-inline: 16px; bottom: 20px; margin: auto; width: fit-content; max-width: calc(100% - 32px); padding: 12px 20px; border-radius: 12px; background: #1c2740; color: white; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); z-index: 1000; }
+        #muToast:empty { display: none; }
+        @media (max-width: 1000px) {
+            .mu-head { display: none; }
+            .mu-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; padding: 14px 0; }
+            .mu-last, .mu-date { text-align: end; }
+            .mu-box { justify-content: flex-start; }
+            .mu-change { text-align: start; }
+            .mu-import-row .mu-end { grid-column: 1 / -1; }
+        }
+
         /* --- Import Tab --- */
         .import-dropzone {
             border: 2px dashed var(--input-border);
@@ -1073,7 +1139,7 @@
             </div>
             <h1>💳 Personal Expense Dashboard</h1>
             <p>Track and analyze your spending patterns</p>
-            <span class="version-badge">v1.40.2</span>
+            <span class="version-badge">v1.41.0</span>
 
             <!-- Tab Navigation -->
             <nav class="tab-nav">
@@ -1082,6 +1148,7 @@
                 <button class="tab-btn" data-tab="funds">💰 Long-Term Funds</button>
                 <button class="tab-btn" data-tab="networth">📈 Net Worth</button>
                 <button class="tab-btn" data-tab="lookthrough">🔎 Look-Through</button>
+                <button class="tab-btn" data-tab="monthly">🗓 Monthly Update</button>
             </nav>
         </div>
 
@@ -1269,6 +1336,18 @@
             </div>
         </div>
         </div> <!-- Close dashboardContent -->
+
+        <!-- ===== Monthly Update Tab ===== -->
+        <div id="tab-monthly" class="hidden">
+            <div class="mu-top">
+                <h3>🗓 Monthly Update</h3>
+                <div id="muActions"></div>
+            </div>
+            <div id="muProgress"></div>
+            <div id="muView"><p class="no-data">Loading…</p></div>
+            <datalist id="muBankNames"></datalist>
+            <div id="muToast" role="status"></div>
+        </div>
 
         <!-- ===== Merchants Tab ===== -->
         <div id="tab-merchants" class="hidden">
@@ -1659,8 +1738,9 @@
                 <div id="bankTransactionsList"></div>
             </div>
 
-            <!-- Add & Import panel -->
-            <div class="chart-container" style="margin-bottom:20px;">
+            <!-- Add & Import panel (moves into the Monthly Update tab while that is open) -->
+            <div id="bankImportHome">
+            <div id="bankImportPanel" class="chart-container" style="margin-bottom:20px;">
                 <div style="margin-bottom:16px;">
                     <h3 style="margin-bottom:4px;">📥 Import Bank Files</h3>
                     <p style="color:var(--text-secondary);font-size:0.9em;margin:0;">
@@ -1681,6 +1761,7 @@
                     <button class="btn btn-ghost" style="margin-left:8px;" onclick="resetBankImport()">Cancel</button>
                     <span id="bankImportHint" style="margin-left:10px;font-size:0.85em;color:var(--text-secondary);"></span>
                 </div>
+            </div>
             </div>
 
             <!-- Manual entry panel -->
@@ -1728,6 +1809,7 @@
                         <button class="btn btn-primary" style="height:34px;font-size:0.875em;" onclick="addNewBankAccount()">+ Add</button>
                     </div>
                 </div>
+                <datalist id="bankNameOptions"></datalist>
                 <div id="bankAccountsList" style="display:flex;flex-wrap:wrap;gap:8px;">
                     <span style="color:var(--text-secondary);font-size:0.9em;">Loading…</span>
                 </div>
@@ -1910,6 +1992,7 @@
     <script src="js/dashboard-bank.js"></script>
     <script src="js/dashboard-networth.js"></script>
     <script src="js/dashboard-lookthrough.js"></script>
+    <script src="js/monthly-update.js"></script>
     <script src="js/backup.js"></script>
     <script src="js/tabs.js"></script>
 </body>
