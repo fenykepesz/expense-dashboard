@@ -1073,7 +1073,7 @@
             </div>
             <h1>💳 Personal Expense Dashboard</h1>
             <p>Track and analyze your spending patterns</p>
-            <span class="version-badge">v1.40.1</span>
+            <span class="version-badge">v1.40.2</span>
 
             <!-- Tab Navigation -->
             <nav class="tab-nav">
@@ -1546,8 +1546,8 @@
                 </div>
             </div>
 
-            <!-- Collapsed by default: net cash flow distance from zero -->
-            <details id="bankNetDetails" class="chart-container" style="margin-bottom:40px;">
+            <!-- Net cash flow distance from zero: open by default, can be collapsed -->
+            <details id="bankNetDetails" open class="chart-container" style="margin-bottom:40px;">
                 <summary style="cursor:pointer;user-select:none;font-size:1.3em;font-weight:bold;color:var(--text-primary);text-align:center;list-style-position:inside;">
                     ⚖️ Monthly Net Cash Flow — distance from zero
                 </summary>
@@ -1833,7 +1833,7 @@
         <!-- ===== Look-Through Tab ===== -->
         <div id="tab-lookthrough" class="hidden">
 
-            <!-- Upload panel: collapsed by default (same pattern as Monthly Net Cash Flow) -->
+            <!-- Upload panel: collapsed by default -->
             <details class="chart-container" style="margin-bottom:20px;">
                 <summary style="cursor:pointer;user-select:none;font-size:1.3em;font-weight:bold;color:var(--text-primary);text-align:center;list-style-position:inside;">
                     📥 Import a Holdings Filing
