@@ -39,10 +39,10 @@ def test_add_bank_account(tmp_db):
 def test_add_bank_account_with_owner_and_number(tmp_db):
     members = db.add_household_member("Dad", tmp_db)
     owner_id = members[0]["id"]
-    accounts = db.add_bank_account("Checking", owner_id=owner_id, account_number="688-23692/92", db_path=tmp_db)
+    accounts = db.add_bank_account("Checking", owner_id=owner_id, account_number="123-45678/90", db_path=tmp_db)
     assert accounts[0]["owner_id"] == owner_id
     assert accounts[0]["owner_name"] == "Dad"
-    assert accounts[0]["account_number"] == "688-23692/92"
+    assert accounts[0]["account_number"] == "123-45678/90"
 
 
 def test_delete_bank_account_soft_deletes(tmp_db):
@@ -63,11 +63,11 @@ def test_get_bank_accounts_current_balance_matches_new_balance_entry(tmp_db):
     account_id = accounts[0]["id"]
     db.insert_bank_transactions(
         [{"date": "2026-08-08", "description": "Balance check", "amount": 0,
-          "type": "income", "balance_after": 34345.26}],
+          "type": "income", "balance_after": 12345.67}],
         account_id, db_path=tmp_db,
     )
     accounts = db.get_bank_accounts(tmp_db)
-    assert accounts[0]["current_balance"] == 34345.26
+    assert accounts[0]["current_balance"] == 12345.67
 
 
 def test_get_bank_accounts_current_balance_matches_net_worth_series(tmp_db):

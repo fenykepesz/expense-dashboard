@@ -11,7 +11,7 @@ The transactions live in a <table class="xlTable">:
 Debit (בחובה) and credit (בזכות) are separate columns — exactly one is
 non-zero per row. Output amounts are signed: credit → positive income,
 debit → negative expense. The running balance column becomes
-balance_after. The account number (e.g. 688-23692/92) appears in the
+balance_after. The account number (e.g. 123-45678/90) appears in the
 metadata header and is returned so the UI can cross-check the target
 account.
 

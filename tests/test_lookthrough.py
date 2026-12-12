@@ -208,7 +208,7 @@ def test_security_holdings_sums_across_different_fund_types(tmp_db):
 def test_security_holdings_weights_rows_by_share_of_fund_total(tmp_db):
     """The core fix: fair_value_ils is the TRACK's institutional total, not
     personal money — confirmed against a real filing where it was
-    1,500x-8,750x the user's own recorded balance. Each row must be
+    thousands of times the user's own recorded balance. Each row must be
     converted to a weight (its own fair_value_ils / the sum of every
     fair_value_ils row for that fund) and applied to the fund's own
     balance, not used directly."""
@@ -530,7 +530,7 @@ def test_all_securities_does_not_collide_rows_sharing_a_security_number(tmp_db):
     issuer) — get_security_holdings correctly keeps these as separate
     entries, but an earlier version of get_all_securities re-keyed on
     security_number alone for the direct-holding merge and silently
-    overwrote one with the other, losing real money (confirmed ~₪62,000 on
+    overwrote one with the other, losing real money (confirmed on
     real data). Both must survive here with their own values intact, and a
     direct holding sharing that ISIN must merge into the equity-typed one,
     not the option."""

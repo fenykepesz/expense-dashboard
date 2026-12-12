@@ -61,11 +61,11 @@ def test_add_stock_holding_with_brokerage_and_cost_basis(tmp_db):
 
 
 def test_add_stock_holding_with_owner(tmp_db):
-    members = db.add_household_member("Erik", tmp_db)
+    members = db.add_household_member("Alex", tmp_db)
     owner_id = members[0]["id"]
     holdings = db.add_stock_holding("AAPL", owner_id=owner_id, db_path=tmp_db)
     assert holdings[0]["owner_id"] == owner_id
-    assert holdings[0]["owner_name"] == "Erik"
+    assert holdings[0]["owner_name"] == "Alex"
 
 
 def test_add_stock_holding_no_owner(tmp_db):
@@ -141,7 +141,7 @@ def test_delete_nonexistent_stock_holding_raises(tmp_db):
 
 
 def test_household_member_delete_blocked_when_owns_stock_holding(tmp_db):
-    members = db.add_household_member("Erik", tmp_db)
+    members = db.add_household_member("Alex", tmp_db)
     owner_id = members[0]["id"]
     db.add_stock_holding("AAPL", owner_id=owner_id, db_path=tmp_db)
     with pytest.raises(ValueError):
@@ -149,13 +149,13 @@ def test_household_member_delete_blocked_when_owns_stock_holding(tmp_db):
 
 
 def test_household_member_delete_allowed_after_stock_holding_removed(tmp_db):
-    members = db.add_household_member("Erik", tmp_db)
+    members = db.add_household_member("Alex", tmp_db)
     owner_id = members[0]["id"]
     holdings = db.add_stock_holding("AAPL", owner_id=owner_id, db_path=tmp_db)
     db.delete_stock_holding(holdings[0]["id"], tmp_db)
     db.delete_household_member(owner_id, tmp_db)  # should not raise
     names = [m["name"] for m in db.get_household_members(tmp_db)]
-    assert "Erik" not in names
+    assert "Alex" not in names
 
 
 # ── DB-level: latest value + tax computation ─────────────────────────────────

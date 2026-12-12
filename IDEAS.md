@@ -18,7 +18,7 @@ Check off items as they ship; add new ideas freely.
 - [x] **Manage categories** — add and delete categories (including built-ins except Uncategorized); changes persist (v1.3.0)
 - [x] **Import auto-saves rules & updates existing** — category assigned during import preview is saved as a rule and applied to all existing transactions for that merchant (v1.5.0)
 - [x] **PDF import: installment continuation rows dated by real billing month, not original purchase date (v1.29.0)** — user
-  noticed a specific installment charge (טל ואיציק אופטיקה, ₪2,224) wasn't showing up under September despite being part of
+  noticed a specific installment charge (an optician, ₪1,200) wasn't showing up under September despite being part of
   that statement, and traced it back to a real parser bug: Bank Leumi always prints an installment row's ORIGINAL purchase
   date, sometimes months earlier than when the money's actually charged, so `tools/pdf_to_json.py` was filing every
   installment payment under its purchase month instead of its real billing month — multiple genuinely-separate monthly
@@ -32,7 +32,7 @@ Check off items as they ship; add new ideas freely.
   shown in both the main transaction table and the import preview — addresses the user's own point that the statement
   already specifies this info and it should be represented, not just fixed silently. 6 already-imported historical rows
   across 3 merchants corrected by hand after a full backup, following the same billing-month logic — verified August 2026's
-  total now matches the real statement's own total (₪12,135.06) to the cent. No automated test coverage yet for
+  total now matches the real statement's own total (₪1,234.56) to the cent. No automated test coverage yet for
   `tools/pdf_to_json.py` (there was none before this fix either) — flagged as a gap, not resolved here (no PDF-writing
   library available in this environment to build synthetic fixtures; a real statement can't be committed as a test fixture,
   it's PII).
@@ -53,8 +53,8 @@ Check off items as they ship; add new ideas freely.
   apply going forward from this point, per the user's own call ("the amount of such transactions should be relatively low
   and the impact should be low") — NOT a full historical audit/re-date of all 2000+ existing transactions, only the
   specific rows already identified this session (the 6 installment rows from v1.29.0 plus 4 newly-found WOLT boundary
-  rows) were corrected by hand after a full backup. Verified live: card 9342's August 2026 total now matches its real
-  statement total (₪3,596.47) exactly, and a Playwright screenshot confirmed the sub-line renders only on the 4 corrected
+  rows) were corrected by hand after a full backup. Verified live: card 1234's August 2026 total now matches its real
+  statement total (₪2,345.67) exactly, and a Playwright screenshot confirmed the sub-line renders only on the 4 corrected
   rows, nowhere else.
 - [x] **PDF import: reconciliation check against the statement's own printed total (v1.30.1)** — user's own suggestion:
   sum every parsed line and compare it to the "סה"כ" total the PDF itself prints, warning if they don't match. Explicitly
@@ -71,7 +71,7 @@ Check off items as they ship; add new ideas freely.
   a bare list (both callers — the CLI `main()` and `app.py`'s `/api/import` route — updated). New warning banner in the
   import preview, shown only on an actual mismatch (>₪0.01), reusing the exact same `.duplicate-warning` styling as the
   existing duplicate-count banner for visual consistency. Verified against both real statements from this session: both
-  reconcile exactly (₪12,135.06 and ₪3,596.47), and the warning's show/hide/text logic verified directly via a synthetic
+  reconcile exactly (₪1,234.56 and ₪2,345.67), and the warning's show/hide/text logic verified directly via a synthetic
   mismatched result in the browser.
 
 ---
@@ -296,8 +296,8 @@ with a top-level net worth view. Decided so far:
   display column (others render as their own single-fund column, unchanged), summing ₪ across the
   group's members and re-deriving the % from summed fund totals — provably identical to any one
   member's own % since every fund in a shared track carries the same underlying weight per
-  category, confirmed both mathematically and against the live grouped render (471,974.3 +
-  189,192.5 + 81,452 + 17,369.1 + 15,369.9 = 775,357.8, both still landing on 70.0% of fund). Header
+  category, confirmed both mathematically and against the live grouped render (the
+  parts add up to the total, both still landing on 70.0% of fund). Header
   shows "(N funds)" for a real group. `active_funds` gained `institution_reg_number` (db.py) to
   make the grouping possible — wasn't previously exposed to the frontend. Scoped to the
   Concentration view's per-fund breakdown tables only (`renderCategoryTable`), not All
@@ -432,7 +432,7 @@ with a top-level net worth view. Decided so far:
     pie slice can't represent a negative value. Decided with the user to merge all
     derivative/hedging types (option, future, fx_swap, equity_swap, interest_rate_swap,
     inflation_swap, warrant, structured_product) into one "Derivatives & Hedging" bucket —
-    confirmed its net stays positive on real data (~₪38K) and also cleans up 8 near-zero types
+    confirmed its net stays positive on real data and also cleans up 8 near-zero types
     that would've cluttered the pie individually. `DERIVATIVE_INSTRUMENT_TYPES` in db.py.
   - **Country (42 real values) / Sector (103 real values)** both have long tails — grouped to
     top 10 + "Other" (frontend-only truncation, `topNPlusOther()`, since `get_concentration_rollups`
@@ -499,7 +499,7 @@ with a top-level net worth view. Decided so far:
     the filing's INSTITUTIONAL total for that security across the WHOLE TRACK — every
     policyholder invested in it combined — not this user's personal share. Confirmed by
     comparing the sum of everything imported for each fund against the user's own recorded
-    balance: off by 1,500x and 8,750x (a personal savings policy showing ₪657M of bank cash was
+    balance: off by thousands of times (a personal savings policy showing hundreds of millions in bank cash was
     the tell). Fixed by converting each row to a WEIGHT within its own fund
     (`row.fair_value_ils / sum of fair_value_ils across that whole fund`) and applying that
     weight to the user's own `fund_balances` entry for that fund — `has_unbalanced_fund` is back
@@ -511,7 +511,7 @@ with a top-level net worth view. Decided so far:
     `security_number` matched its underlying stock's ISIN exactly, but with a different
     `issuer_number` (the option counterparty vs. the equity issuer). The two were correctly kept
     separate by the existing fund-only aggregation but collided in the merge, silently
-    overwriting one with the other (~₪62,000 vanished on the real Fenix data). Fixed by giving
+    overwriting one with the other (part of the value vanished on the real Fenix data). Fixed by giving
     every fund-derived entry its own stable identity and only using security_number to find a
     directly-held holding's best merge candidate (preferring an equity-shaped instrument type
     over a derivative sharing the same code) — nothing is ever collapsed away.
@@ -563,7 +563,7 @@ with a top-level net worth view. Decided so far:
   Track # as a further level: if Fund # doesn't disambiguate (all candidates share one value),
   it's skipped entirely and a Track # dropdown appears immediately after Fund Name instead;
   if Fund # *does* narrow things down but ties remain, Track # appears after that. Verified live
-  against the real two-track Fenix policy (tracks 9579/12882, identical Fund # 3456318082) via
+  against the real two-track Fenix policy (tracks 9579/12882, identical Fund # 1234567890) via
   Playwright — the dropdown appeared, listed both tracks, and resolved to the correct fund with
   its own balance history each time.
 - [x] **Look-Through security-level holdings (v1.22.0)** — new top-level "🔎 Look-Through" tab:

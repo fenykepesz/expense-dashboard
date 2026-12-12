@@ -971,7 +971,7 @@ def get_security_holdings(db_path=None):
     fair-value figure for that security — but it's the INSTITUTIONAL total
     for that whole track (every policyholder invested in it combined), not
     this user's personal share. Confirmed against real data: summing every
-    row for one fund came to ~1,500x-8,750x the user's own recorded
+    row for one fund came to thousands of times the user's own recorded
     fund_balances for that same fund. To get a personally-meaningful number,
     each row is converted to a WEIGHT within its own fund's track
     (`row.fair_value_ils / sum of fair_value_ils across that whole fund`),
@@ -1114,7 +1114,7 @@ def get_all_securities(db_path=None):
     entries (its own key includes issuer_number). This function must NOT
     re-key on security_number alone when merging — an earlier version of
     this code did exactly that and silently overwrote one entry with
-    another, losing real money (confirmed: 8 collisions, ~₪62,000 vanished
+    another, losing real money (confirmed: 8 collisions, part of the value vanished
     on the real Fenix data). Every indirect entry keeps its own identity
     here; a direct holding's ISIN is matched to AT MOST ONE of possibly
     several same-security_number entries (preferring an equity-shaped

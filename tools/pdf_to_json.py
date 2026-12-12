@@ -110,7 +110,7 @@ def extract_transactions(pdf_path):
     # Pattern to match installment transaction lines
     # Format: charge_amount type1 type2 original_amount merchant date
     # Installment format has TWO transaction type strings
-    # Example: 105.00 םימולשתב הקסע הליגר םימולשת תקסע 1,260.00 ספוש!הלאוו 03/02/25
+    # Example: 100.00 םימולשתב הקסע הליגר םימולשת תקסע 1,200.00 המגודל תונח 01/01/25
     installment_pattern = re.compile(
         r'(-?[\d,]+\.?\d*)\s+'         # Charge amount (monthly payment)
         r'(?:םימולשתב הקסע|הליגר םימולשת תקסע)\s+'  # First transaction type
@@ -127,8 +127,8 @@ def extract_transactions(pdf_path):
     # appears first in raw reading order, current payment number second.
     installment_count_pattern = re.compile(r'\.?(\d+)\s*-\s*מ\s+(\d+)\s*-\s*םולשת')
 
-    # The statement's own printed total, e.g. raw "12,135.06:כ"הס" -> "סה"כ:
-    # 12,135.06". Digits are already left-to-right in the raw extraction —
+    # The statement's own printed total, e.g. raw "1,234.56:כ"הס" -> "סה"כ:
+    # 1,234.56". Digits are already left-to-right in the raw extraction —
     # only the Hebrew "כ"הס" ("total") marker itself is reversed, so this is
     # matched directly on raw text like every other numeric field here.
     total_pattern = re.compile(r'([\d,]+\.?\d*):כ"הס')
@@ -228,7 +228,7 @@ def extract_card_number(pdf_path):
     with pdfplumber.open(pdf_path) as pdf:
         text = pdf.pages[0].extract_text() if pdf.pages else ""
 
-        # Look for card number in title (e.g., "9334 דראקרטסמ ימואל סיטרכל")
+        # Look for card number in title (e.g., "1234 דראקרטסמ ימואל סיטרכל")
         match = re.search(r'(\d{4})\s+דראקרטסמ|(\d{4})\s+הזיו', text)
         if match:
             return match.group(1) or match.group(2)
